@@ -109,4 +109,6 @@ export const formatSoloRoundResultMessage = (result: SoloRoundResult, getPlayerN
   return `เปิดคะแนน: ${guessesPart} · คนให้คำใบ้ ${getPlayerName(result.clueGiverId)} +${result.clueGiverPoints}`;
 };
 
-export const formatSoloWinnersMessage = (winnerNames: string[]) => `จบเกม! ผู้ชนะ: ${winnerNames.join(", ")}`;
+// ทุกคนคะแนนเท่ากัน (เช่นเล่น 2 คนซึ่งเสมอเสมอ) ไม่ประกาศว่าใครชนะ
+export const formatSoloWinnersMessage = (winnerNames: string[], isEveryoneTied: boolean) =>
+  isEveryoneTied ? "จบเกม! เสมอกันทุกคน" : `จบเกม! ผู้ชนะ: ${winnerNames.join(", ")}`;

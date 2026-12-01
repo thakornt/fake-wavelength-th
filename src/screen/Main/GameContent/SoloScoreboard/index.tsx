@@ -21,6 +21,8 @@ const SoloScoreboard = ({ gameState, isHost, isStartHighlighted }: SoloScoreboar
   const rankedUsers = [...users].sort((a, b) => (soloScores[b.userId] ?? 0) - (soloScores[a.userId] ?? 0));
   const hasEnoughPlayers = users.length >= MIN_SOLO_PLAYERS;
   const isRoundInProgress = isSoloGameStarted && !gameState.isRoundLocked;
+  // ทุกคนคะแนนเท่ากันไม่ต้องติดถ้วยให้ทุกคน (เล่น 2 คนเป็นแบบนี้เสมอ)
+  const isEveryoneTied = !!soloWinnerIds && soloWinnerIds.length === users.length;
 
   const handleStartGame = () => {
     emitRoomAction("startNewGame", { roomId: gameState.roomId });
@@ -44,7 +46,7 @@ const SoloScoreboard = ({ gameState, isHost, isStartHighlighted }: SoloScoreboar
         {rankedUsers.map((user) => {
           const isClueGiver = user.userId === clueGiver && isSoloGameStarted;
           const isLocked = isRoundInProgress && !isClueGiver && soloLockedUserIds.includes(user.userId);
-          const isWinner = !!soloWinnerIds?.includes(user.userId);
+          const isWinner = !isEveryoneTied && !!soloWinnerIds?.includes(user.userId);
           const colorHex = getPlayerColorHex(user.colorIndex);
           return (
             <li
@@ -90,6 +92,9 @@ const SoloScoreboard = ({ gameState, isHost, isStartHighlighted }: SoloScoreboar
             <span className="font-sans tabular-nums">{users.length}</span> คน)
             {!hasEnoughPlayers && " ชวนเพื่อนเข้าห้องเพิ่ม"}
           </p>
+          {users.length === 2 && (
+            <p className="text-sm text-muted">เล่น 2 คนจะช่วยกันทาย: คะแนนของทั้งคู่เท่ากันทุกรอบ แข่งกันจริงจังเริ่มที่ 3 คน</p>
+          )}
         </div>
       )}
     </section>

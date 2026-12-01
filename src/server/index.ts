@@ -478,7 +478,7 @@ function scheduleSoloScoring(roomId: string, room: RoomType) {
       const getPlayerName = (userId: string) => currentRoom.users.get(userId)?.name ?? 'ผู้เล่น';
       postSystemChatMessage(roomId, currentRoom, formatSoloRoundResultMessage(result, getPlayerName));
       if (result.winnerIds) {
-        postSystemChatMessage(roomId, currentRoom, formatSoloWinnersMessage(result.winnerIds.map(getPlayerName)));
+        postSystemChatMessage(roomId, currentRoom, formatSoloWinnersMessage(result.winnerIds.map(getPlayerName), result.winnerIds.length === currentRoom.users.size));
       }
     }
 

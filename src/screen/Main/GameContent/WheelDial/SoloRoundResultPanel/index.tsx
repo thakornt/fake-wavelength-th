@@ -62,9 +62,11 @@ const SoloRoundResultPanel = ({ gameState, isHost, isNextRoundHighlighted }: Sol
   const handleStartNextRound = () => emitRoomAction("startNextRound", { roomId: gameState.roomId });
   const handleStartNewGame = () => emitRoomAction("startNewGame", { roomId: gameState.roomId });
 
+  // ทุกคนคะแนนเท่ากัน (เล่น 2 คนเป็นแบบนี้เสมอ) ไม่มีผู้ชนะ
+  const isEveryoneTied = !!soloWinnerIds && soloWinnerIds.length === users.length;
   const winnerNames = (soloWinnerIds ?? []).map(getPlayerName).join(", ");
   const collapsedSummary = soloWinnerIds
-    ? `ผู้ชนะ ${winnerNames}`
+    ? isEveryoneTied ? "เสมอกันทุกคน" : `ผู้ชนะ ${winnerNames}`
     : result
       ? `คนให้คำใบ้ ${getPlayerName(result.clueGiverId)} +${formatSoloScore(result.clueGiverPoints)}`
       : "รอบนี้ไม่คิดคะแนน";
@@ -77,7 +79,18 @@ const SoloRoundResultPanel = ({ gameState, isHost, isNextRoundHighlighted }: Sol
       >
         {isDetailsVisible && (
           <div id={detailsId} role="status" aria-live="polite" className="flex flex-col gap-2 p-4 text-center">
-            {soloWinnerIds && (
+            {soloWinnerIds && isEveryoneTied && (
+              <>
+                <p className="flex items-center justify-center gap-2 font-display text-2xl font-semibold text-mediumYellow">
+                  <Trophy size={26} aria-hidden="true" />
+                  เสมอกันทุกคน!
+                </p>
+                {users.length === 2 && (
+                  <p className="text-sm text-muted">เล่น 2 คนคะแนนของทั้งคู่เท่ากันทุกรอบ เป็นโหมดช่วยกันทาย</p>
+                )}
+              </>
+            )}
+            {soloWinnerIds && !isEveryoneTied && (
               <p className="flex flex-wrap items-center justify-center gap-2 font-display text-2xl font-semibold text-mediumYellow">
                 <Trophy size={26} aria-hidden="true" />
                 {soloWinnerIds.length > 1 ? "ชนะร่วม: " : "ผู้ชนะ: "}
