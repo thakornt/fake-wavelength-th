@@ -7,6 +7,8 @@ type RoomHeaderProps = {
   roomId: string;
   playerName: string;
   isHost: boolean;
+  // โหมด solo แสดงป้ายให้รู้ว่าห้องนี้ไม่แบ่งทีม
+  isSolo: boolean;
   onLeaveRoom: () => void;
 };
 
@@ -32,7 +34,7 @@ const copyText = async (text: string) => {
 };
 
 // แถบบนสุดของห้อง: ปุ่มกลับ lobby, ชื่อผู้เล่น, รหัสห้อง + ปุ่มคัดลอก
-const RoomHeader = ({ roomId, playerName, isHost, onLeaveRoom }: RoomHeaderProps) => {
+const RoomHeader = ({ roomId, playerName, isHost, isSolo, onLeaveRoom }: RoomHeaderProps) => {
   const [copiedTarget, setCopiedTarget] = useState<CopiedTarget>(null);
 
   useEffect(() => {
@@ -61,6 +63,11 @@ const RoomHeader = ({ roomId, playerName, isHost, onLeaveRoom }: RoomHeaderProps
       <p className="min-w-0 truncate font-display text-lg text-lightBrown">
         สวัสดี <span className="font-semibold">{playerName}</span>
       </p>
+      {isSolo && (
+        <span className="inline-flex items-center gap-1 rounded-full border-2 border-clayEdge bg-surfaceDeep px-2.5 py-0.5 text-sm font-medium text-lightBrown">
+          เล่นเดี่ยว
+        </span>
+      )}
       {isHost && (
         <span className="inline-flex items-center gap-1 rounded-full border-2 border-clayEdge bg-mediumBrown px-2.5 py-0.5 text-sm font-medium text-ink">
           <Crown size={14} aria-hidden="true" />

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import type { RoundResult, TeamKey } from "./scoring";
+import type { SoloRoundResult } from "./soloScoring";
 
 // แชทในห้อง: เก็บไว้ในหน่วยความจำ server (รีสตาร์ทแล้วหาย เหมือนข้อมูลห้อง)
 export const CHAT_MESSAGE_MAX_LENGTH = 200;
@@ -99,3 +100,13 @@ export const formatRoundResultMessage = (result: RoundResult) => {
 };
 
 export const formatWinnerMessage = (winner: TeamKey) => `${TEAM_LABEL[winner]} ชนะเกมนี้!`;
+
+// สรุปผลรอบโหมด solo เป็นข้อความระบบ เช่น "เปิดคะแนน: มายด์ +4 · ต้นกล้า +2 · คนให้คำใบ้ Pim +3"
+export const formatSoloRoundResultMessage = (result: SoloRoundResult, getPlayerName: (userId: string) => string) => {
+  const guessesPart = result.guesses.length > 0
+    ? result.guesses.map((guess) => `${getPlayerName(guess.userId)} +${guess.points}`).join(" · ")
+    : "ไม่มีใครวางเข็ม";
+  return `เปิดคะแนน: ${guessesPart} · คนให้คำใบ้ ${getPlayerName(result.clueGiverId)} +${result.clueGiverPoints}`;
+};
+
+export const formatSoloWinnersMessage = (winnerNames: string[]) => `จบเกม! ผู้ชนะ: ${winnerNames.join(", ")}`;

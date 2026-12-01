@@ -47,6 +47,23 @@ h3 {
   }
 }
 
+/* เข็มผู้เล่นโผล่ขึ้นมาตอนเปิดหน้าปัด (โหมด solo เห็นเข็มของทุกคนพร้อมกัน) */
+.wheel-needle-in {
+  animation: wheelNeedleIn 0.5s ease-out;
+}
+
+@keyframes wheelNeedleIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wheel-needle-in {
+    animation: none;
+  }
+}
+
 /* ตัวเลขคะแนนทีม เด้งเมื่อเปลี่ยน */
 .score-pop {
   display: inline-block;

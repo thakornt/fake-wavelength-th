@@ -5,6 +5,7 @@ import IconButton from "@/component/IconButton";
 import InputText from "@/component/InputText";
 import { GameState } from "../GameContent";
 import ChatMessageItem from "./ChatMessageItem";
+import { getPlayerColorHex } from "../playerColors";
 import { useRoomChat } from "./useRoomChat";
 
 type ChatPanelProps = {
@@ -151,6 +152,7 @@ const ChatPanel = ({ gameState, myUserId, isClueGiver, className }: ChatPanelPro
                   message={message}
                   isMine={message.type === "player" && message.userId === myUserId}
                   senderTeam={sender?.team}
+                  senderColorHex={gameState.mode === "solo" && sender ? getPlayerColorHex(sender.colorIndex) : undefined}
                   isSenderHost={message.type === "player" && message.userId === gameState.hostId}
                   isSenderClueGiver={message.type === "player" && message.userId === gameState.clueGiver}
                 />

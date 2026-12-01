@@ -219,6 +219,7 @@ export default function MainScreen() {
               roomId={roomId ?? gameState.roomId}
               playerName={profile.userName}
               isHost={isHost}
+              isSolo={gameState.mode === "solo"}
               onLeaveRoom={handleLeaveRoomToLobby}
             />
           </div>
@@ -231,6 +232,8 @@ export default function MainScreen() {
                 isHost={isHost}
                 clueGiver={gameState.clueGiver}
                 clueGiverSkipRequested={gameState.clueGiverSkipRequested}
+                mode={gameState.mode}
+                isSoloGameStarted={gameState.isSoloGameStarted}
               />
             </div>
             <ChatPanel

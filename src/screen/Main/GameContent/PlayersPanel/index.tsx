@@ -13,11 +13,14 @@ import {
   isTeamKey,
 } from "../../teamStyles";
 import PlayerRow, { PlayerAction } from "./PlayerRow";
+import type { GameMode } from "@/server/game/gameMode";
+import { getPlayerColorHex } from "../../playerColors";
 
 type Player = {
   userId: string;
   name: string;
   team?: string;
+  colorIndex?: number;
 };
 
 type PlayersProps = {
@@ -26,6 +29,9 @@ type PlayersProps = {
   isHost: boolean;
   clueGiver: string | null;
   clueGiverSkipRequested: boolean;
+  // โหมด solo: ไม่แบ่งทีม แสดงรายชื่อรวมพร้อมสีประจำตัว
+  mode: GameMode;
+  isSoloGameStarted: boolean;
 };
 
 // ลำดับกลุ่มที่แสดง: ทีม A, ทีม B แล้วตามด้วยคนที่ยังไม่เลือกทีม
@@ -55,7 +61,10 @@ const PlayersPanel = ({
   isHost,
   clueGiver,
   clueGiverSkipRequested,
+  mode,
+  isSoloGameStarted,
 }: PlayersProps) => {
+  const isSolo = mode === "solo";
   const { profile } = useUserProfile();
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   // desktop กางไว้เป็นค่าเริ่มต้น / มือถือพับไว้ (กล่องนี้แสดงหลังโหลดฝั่ง client แล้ว จึงอ่านขนาดจอได้เลย)
@@ -119,7 +128,9 @@ const PlayersPanel = ({
       name={player.name}
       isMe={player.userId === profile?.userId}
       isPlayerHost={player.userId === hostId}
-      isPlayerClueGiver={player.userId === clueGiver}
+      colorHex={isSolo ? getPlayerColorHex(player.colorIndex) : undefined}
+      canAssignClueGiver={!isSolo || isSoloGameStarted}
+      isPlayerClueGiver={player.userId === clueGiver && (!isSolo || isSoloGameStarted)}
       isRequestingSkip={clueGiverSkipRequested && player.userId === clueGiver}
       canManage={isHost}
       isMenuOpen={selectedPlayerId === player.userId}
@@ -166,7 +177,7 @@ const PlayersPanel = ({
         )}
       >
         {/* แนะนำ host ว่าต้องเลือกคนให้คำใบ้ก่อนเริ่มเล่น */}
-        {isHost && !clueGiver && (
+        {isHost && !clueGiver && !isSolo && (
           <div className="flex gap-2.5 rounded-2xl border-2 border-mediumYellow/70 bg-mediumYellow/15 p-3 text-sm text-lightBrown">
             <Info
               size={18}
@@ -211,7 +222,7 @@ const PlayersPanel = ({
                 aria-label="ปุ่มจัดการ"
                 className="inline-block align-text-bottom text-mediumYellow"
               />{" "}
-              ที่ชื่อคนอื่นในทีม แล้วเลือก
+              ที่ชื่อคนอื่น{isSolo ? "" : "ในทีม"} แล้วเลือก
               <span className="font-semibold">
                 {" "}
                 &ldquo;ตั้งเป็นคนให้คำใบ้&rdquo;
@@ -220,7 +231,11 @@ const PlayersPanel = ({
           </div>
         )}
 
-        {TEAM_GROUP_ORDER.map((team) => {
+        {isSolo && (
+          <ul className="flex flex-col gap-2">{users.map(renderPlayer)}</ul>
+        )}
+
+        {!isSolo && TEAM_GROUP_ORDER.map((team) => {
           const teamPlayers = users.filter((player) => player.team === team);
           return (
             <div key={team}>
@@ -255,7 +270,7 @@ const PlayersPanel = ({
           );
         })}
 
-        {playersWithoutTeam.length > 0 && (
+        {!isSolo && playersWithoutTeam.length > 0 && (
           <div>
             <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-muted">
               <span

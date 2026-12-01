@@ -6,6 +6,10 @@ export type PlayerAction = "clueGiver" | "assignHost" | "kick";
 
 type PlayerRowProps = {
   name: string;
+  // สีประจำตัว (โหมด solo) แสดงเป็นจุดสีหน้าชื่อ ไม่ส่ง = โหมดทีม ไม่มีจุด
+  colorHex?: string;
+  // ตั้งเป็นคนให้คำใบ้ได้ไหม (โหมด solo ทำได้หลังเริ่มเกมเท่านั้น)
+  canAssignClueGiver?: boolean;
   isMe: boolean;
   isPlayerHost: boolean;
   isPlayerClueGiver: boolean;
@@ -24,6 +28,8 @@ const MENU_ITEM_CLASS =
 // แถวชื่อผู้เล่น 1 คน + เมนูจัดการของ host (เปิดจากปุ่ม ⋮)
 const PlayerRow = ({
   name,
+  colorHex,
+  canAssignClueGiver = true,
   isMe,
   isPlayerHost,
   isPlayerClueGiver,
@@ -41,6 +47,9 @@ const PlayerRow = ({
           isMenuOpen ? "border-mediumYellow bg-[#4a3529]" : "border-clayEdge bg-surfaceDeep"
         )}
       >
+        {colorHex && (
+          <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-clayEdge" style={{ backgroundColor: colorHex }} />
+        )}
         <span className={clsx("min-w-0 truncate", isMe ? "font-semibold text-lightBrown" : "text-lightBrown")}>
           {name}
         </span>
@@ -86,10 +95,12 @@ const PlayerRow = ({
           aria-label={`จัดการ ${name}`}
           className="modal-panel-in mt-1.5 rounded-2xl border-2 border-clayEdge bg-surfaceDeep p-1.5 text-lightBrown shadow-clay-sm"
         >
-          <button role="menuitem" type="button" className={MENU_ITEM_CLASS} onClick={() => onAction("clueGiver")}>
-            <Target size={18} aria-hidden="true" className="text-mediumYellow" />
-            ตั้งเป็นคนให้คำใบ้
-          </button>
+          {canAssignClueGiver && (
+            <button role="menuitem" type="button" className={MENU_ITEM_CLASS} onClick={() => onAction("clueGiver")}>
+              <Target size={18} aria-hidden="true" className="text-mediumYellow" />
+              ตั้งเป็นคนให้คำใบ้
+            </button>
+          )}
           {!isPlayerHost && (
             <>
               <button role="menuitem" type="button" className={MENU_ITEM_CLASS} onClick={() => onAction("assignHost")}>

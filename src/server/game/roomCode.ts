@@ -1,4 +1,5 @@
 import { randomInt } from "crypto";
+import type { GameMode } from "./gameMode";
 
 // รหัสห้อง 4 ตัว: ตัวเล็ก ตัวใหญ่ และตัวเลข
 // ตัดตัวที่หน้าตาคล้ายกันออก (0 O o, 1 l I) จะได้บอกกันปากเปล่าหรืออ่านจากจอแล้วไม่พลาด
@@ -10,6 +11,7 @@ const MAX_GENERATE_ATTEMPTS = 100;
 export type RoomSummary = {
   roomId: string;
   playerCount: number;
+  mode: GameMode;
 };
 
 const generateRandomRoomCode = () => {
