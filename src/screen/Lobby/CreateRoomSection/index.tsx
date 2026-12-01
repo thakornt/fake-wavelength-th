@@ -19,7 +19,7 @@ const MODE_OPTIONS: { mode: GameMode; title: string; description: string; icon: 
   {
     mode: "solo",
     title: "เล่นเดี่ยว",
-    description: `ทุกคนแข่งกันเอง ${MIN_SOLO_PLAYERS}-${MAX_SOLO_PLAYERS} คน ต่างคนต่างวางเข็ม ได้สีประจำตัว เปิดดูพร้อมกัน (2 คน = ช่วยกันทาย)`,
+    description: `ทุกคนแข่งกันเอง ${MIN_SOLO_PLAYERS}-${MAX_SOLO_PLAYERS} คน ต่างคนต่างวางเข็ม ได้สีประจำตัว เปิดดูพร้อมกัน (2 คน = ช่วยกันทาย 6 รอบ)`,
     icon: <User size={20} aria-hidden="true" />,
   },
 ];

@@ -58,8 +58,8 @@ export type GameState = {
   // คนที่ล็อกคำตอบแล้ว
   soloLockedUserIds: string[];
   soloScores: Record<string, number>;
-  // คนที่เป็นคนให้คำใบ้ครบรอบแล้วในเกมนี้
-  soloClueGiversDone: string[];
+  // จำนวนครั้งที่แต่ละคนได้เป็นคนให้คำใบ้ในเกมนี้ (userId -> ครั้ง)
+  soloClueGiverCounts: Record<string, number>;
   soloRoundResult: SoloRoundResult | null;
   // null = ยังไม่จบเกม (เสมอ = ชนะร่วมหลายคน)
   soloWinnerIds: string[] | null;

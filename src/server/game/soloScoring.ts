@@ -1,10 +1,11 @@
 import { getZoneScore } from "../constant/scoreZones";
+import { getSoloLapCount } from "./gameMode";
 
 // กฎโหมด solo (ทุกคนแข่งกันเอง)
 // 1. รอบหนึ่งมีคนให้คำใบ้ 1 คน ที่เหลือเป็นคนทาย แต่ละคนวางเข็มของตัวเอง (คนอื่นไม่เห็นจนกว่าจะเปิดหน้าปัด)
 // 2. คนทายได้คะแนนตามโซนที่เข็มตกเหมือนโหมดทีม (4 / 3 / 2 / 0) ไม่มีการแทงซ้าย/ขวา และไม่มี catch-up
 // 3. คนให้คำใบ้ได้ค่าเฉลี่ยของคะแนนคนทาย (ไม่งั้นไม่มีใครอยากเป็นคนให้คำใบ้)
-// 4. คนให้คำใบ้หมุนเวียนจนทุกคนได้เป็นครบหนึ่งครั้ง แล้วจบเกม คนที่คะแนนรวมสูงสุดชนะ (เสมอ = ชนะร่วม)
+// 4. คนให้คำใบ้หมุนเวียนจนทุกคนได้เป็นครบจำนวนรอบ (3 คนขึ้นไป 1 ครั้ง / 2 คน 3 ครั้ง ดู gameMode.ts) แล้วจบเกม คนที่คะแนนรวมสูงสุดชนะ (เสมอ = ชนะร่วม)
 
 export type SoloGuess = {
   userId: string;
@@ -35,9 +36,14 @@ const roundToOneDecimal = (value: number) => Math.round(value * 10) / 10;
 export const averagePoints = (pointsList: number[]) =>
   pointsList.length === 0 ? 0 : roundToOneDecimal(pointsList.reduce((sum, points) => sum + points, 0) / pointsList.length);
 
-// ทุกคนที่ยังอยู่ในห้องได้เป็นคนให้คำใบ้ครบแล้วหรือยัง (= จบเกม)
-export const haveAllPlayersGivenClue = (playerIds: string[], clueGiverIdsDone: string[]) =>
-  playerIds.length > 0 && playerIds.every((playerId) => clueGiverIdsDone.includes(playerId));
+// จำนวนครั้งที่แต่ละคนได้เป็นคนให้คำใบ้ในเกมนี้ (userId -> ครั้ง)
+export type SoloClueGiverCounts = Record<string, number>;
+
+// ทุกคนที่ยังอยู่ในห้องได้เป็นคนให้คำใบ้ครบจำนวนรอบแล้วหรือยัง (= จบเกม)
+export const haveAllPlayersGivenClue = (playerIds: string[], clueGiverCounts: SoloClueGiverCounts) => {
+  const requiredCount = getSoloLapCount(playerIds.length);
+  return playerIds.length > 0 && playerIds.every((playerId) => (clueGiverCounts[playerId] ?? 0) >= requiredCount);
+};
 
 // ผู้ชนะ = คนที่คะแนนรวมสูงสุดในกลุ่มผู้เล่นที่ยังอยู่ (เสมอ = ชนะร่วมหลายคน)
 export const findSoloWinnerIds = (playerIds: string[], scores: SoloScores): string[] => {
@@ -53,8 +59,8 @@ type CalculateSoloRoundResultInput = {
   scoresBeforeRound: SoloScores;
   // ผู้เล่นที่ยังอยู่ในห้องตอนคิดคะแนน (รวมคนให้คำใบ้) ใช้หาผู้ชนะ
   playerIds: string[];
-  // คนที่เคยเป็นคนให้คำใบ้แล้วในเกมนี้ "ก่อนรอบนี้"
-  clueGiverIdsDoneBeforeRound: string[];
+  // จำนวนครั้งที่แต่ละคนเคยเป็นคนให้คำใบ้ในเกมนี้ "ก่อนรอบนี้"
+  clueGiverCountsBeforeRound: SoloClueGiverCounts;
 };
 
 export const calculateSoloRoundResult = ({
@@ -63,7 +69,7 @@ export const calculateSoloRoundResult = ({
   guesses,
   scoresBeforeRound,
   playerIds,
-  clueGiverIdsDoneBeforeRound,
+  clueGiverCountsBeforeRound,
 }: CalculateSoloRoundResultInput): SoloRoundResult => {
   const guessResults: SoloGuessResult[] = guesses
     .map((guess) => ({ ...guess, points: getZoneScore(guess.dialRotation, markerRotation) }))
@@ -77,10 +83,11 @@ export const calculateSoloRoundResult = ({
   }
   scoresAfterRound[clueGiverId] = roundToOneDecimal((scoresAfterRound[clueGiverId] ?? 0) + clueGiverPoints);
 
-  const clueGiverIdsDone = clueGiverIdsDoneBeforeRound.includes(clueGiverId)
-    ? clueGiverIdsDoneBeforeRound
-    : [...clueGiverIdsDoneBeforeRound, clueGiverId];
-  const isGameOver = haveAllPlayersGivenClue(playerIds, clueGiverIdsDone);
+  const clueGiverCounts: SoloClueGiverCounts = {
+    ...clueGiverCountsBeforeRound,
+    [clueGiverId]: (clueGiverCountsBeforeRound[clueGiverId] ?? 0) + 1,
+  };
+  const isGameOver = haveAllPlayersGivenClue(playerIds, clueGiverCounts);
 
   return {
     clueGiverId,

@@ -86,7 +86,7 @@ const SoloRoundResultPanel = ({ gameState, isHost, isNextRoundHighlighted }: Sol
                   เสมอกันทุกคน!
                 </p>
                 {users.length === 2 && (
-                  <p className="text-sm text-muted">เล่น 2 คนคะแนนของทั้งคู่เท่ากันทุกรอบ เป็นโหมดช่วยกันทาย</p>
+                  <p className="text-sm text-muted">เล่น 2 คนคะแนนของทั้งคู่เท่ากันทุกรอบ เป็นโหมดช่วยกันทาย ดูว่าคะแนนรวมได้เท่าไร</p>
                 )}
               </>
             )}

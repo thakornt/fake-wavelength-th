@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { Lock, Play, Target, Trophy } from "lucide-react";
 import Button from "@/component/Button";
 import { emitRoomAction } from "@/lib/roomActions";
-import { MAX_SOLO_PLAYERS, MIN_SOLO_PLAYERS } from "@/server/game/gameMode";
+import { getSoloLapCount, MAX_SOLO_PLAYERS, MIN_SOLO_PLAYERS } from "@/server/game/gameMode";
 import { GameState } from "..";
 import { formatSoloScore, getPlayerColorHex } from "../../playerColors";
 
@@ -15,10 +15,13 @@ type SoloScoreboardProps = {
 
 // กระดานคะแนนโหมด solo: อันดับผู้เล่น (สีประจำตัว / คะแนน / บทบาทในรอบนี้) + ปุ่มเริ่มเกมของ host
 const SoloScoreboard = ({ gameState, isHost, isStartHighlighted }: SoloScoreboardProps) => {
-  const { users, soloScores, soloLockedUserIds, soloWinnerIds, soloClueGiversDone, clueGiver, isSoloGameStarted } = gameState;
+  const { users, soloScores, soloLockedUserIds, soloWinnerIds, soloClueGiverCounts, clueGiver, isSoloGameStarted } = gameState;
 
   // คะแนนมากไปน้อย (เท่ากันคงลำดับการเข้าห้อง เพราะ sort ของ JS คงลำดับเดิม)
   const rankedUsers = [...users].sort((a, b) => (soloScores[b.userId] ?? 0) - (soloScores[a.userId] ?? 0));
+  // ความคืบหน้าของเกม: จำนวนครั้งที่ได้เป็นคนให้คำใบ้ทั้งหมด / ที่ต้องเป็นให้ครบ (2 คนคนละ 3 ครั้ง)
+  const lapCount = getSoloLapCount(users.length);
+  const doneClueCount = users.reduce((total, user) => total + Math.min(soloClueGiverCounts[user.userId] ?? 0, lapCount), 0);
   const hasEnoughPlayers = users.length >= MIN_SOLO_PLAYERS;
   const isRoundInProgress = isSoloGameStarted && !gameState.isRoundLocked;
   // ทุกคนคะแนนเท่ากันไม่ต้องติดถ้วยให้ทุกคน (เล่น 2 คนเป็นแบบนี้เสมอ)
@@ -36,7 +39,7 @@ const SoloScoreboard = ({ gameState, isHost, isStartHighlighted }: SoloScoreboar
           <p className="ml-auto text-sm text-muted">
             ได้เป็นคนให้คำใบ้แล้ว{" "}
             <span className="font-sans tabular-nums">
-              {soloClueGiversDone.filter((userId) => users.some((user) => user.userId === userId)).length}/{users.length}
+              {doneClueCount}/{users.length * lapCount}
             </span>
           </p>
         )}
@@ -93,7 +96,7 @@ const SoloScoreboard = ({ gameState, isHost, isStartHighlighted }: SoloScoreboar
             {!hasEnoughPlayers && " ชวนเพื่อนเข้าห้องเพิ่ม"}
           </p>
           {users.length === 2 && (
-            <p className="text-sm text-muted">เล่น 2 คนจะช่วยกันทาย: คะแนนของทั้งคู่เท่ากันทุกรอบ แข่งกันจริงจังเริ่มที่ 3 คน</p>
+            <p className="text-sm text-muted">เล่น 2 คนจะช่วยกันทาย: คนละ 3 รอบ (รวม 6 รอบ) คะแนนของทั้งคู่เท่ากันทุกรอบ แข่งกันจริงจังเริ่มที่ 3 คน</p>
           )}
         </div>
       )}

@@ -7,7 +7,7 @@ import { calculateRoundResult, getOpposingTeam, LeftRightGuess, RoundResult } fr
 import { generateUniqueRoomCode, RoomSummary } from './game/roomCode';
 import { pickFairRandomClueGiver } from './game/clueGiver';
 import { derivePlayerId, isValidPlayerSecret } from './game/playerIdentity';
-import { DEFAULT_GAME_MODE, GameMode, isGameMode, MAX_SOLO_PLAYERS, MIN_SOLO_PLAYERS } from './game/gameMode';
+import { DEFAULT_GAME_MODE, GameMode, isGameMode, MAX_SOLO_PLAYERS, MIN_SOLO_PLAYERS, getSoloLapCount } from './game/gameMode';
 import { pickFreeColorIndex } from './game/playerColors';
 import {
   calculateSoloRoundResult,
@@ -15,6 +15,7 @@ import {
   SoloGuess,
   SoloRoundResult,
   SoloScores,
+  SoloClueGiverCounts,
 } from './game/soloScoring';
 import {
   appendChatMessage,
@@ -103,8 +104,8 @@ type GameState = {
   // คนที่กด "ล็อกคำตอบ" แล้ว (บอกแค่ว่าใครล็อก ไม่บอกตำแหน่ง)
   soloLockedUserIds: string[];
   soloScores: SoloScores;
-  // คนที่เป็นคนให้คำใบ้ครบรอบแล้วในเกมนี้ (ทุกคนครบ = จบเกม)
-  soloClueGiversDone: string[];
+  // จำนวนครั้งที่แต่ละคนได้เป็นคนให้คำใบ้ในเกมนี้ (ทุกคนครบจำนวนรอบ = จบเกม)
+  soloClueGiverCounts: SoloClueGiverCounts;
   soloRoundResult: SoloRoundResult | null;
   // null = ยังไม่จบเกม (เสมอ = หลายคน)
   soloWinnerIds: string[] | null;
@@ -367,10 +368,14 @@ function clearSoloGuesses(room: RoomType) {
   room.state.soloLockedUserIds = [];
 }
 
-// คนให้คำใบ้คนถัดไปของโหมด solo: สุ่มจากคนที่ยังไม่เคยเป็นในเกมนี้ (ไม่ซ้ำกับคนปัจจุบัน ถ้ามีตัวเลือกอื่น)
+// คนให้คำใบ้คนถัดไปของโหมด solo: สุ่มจากคนที่ได้เป็นน้อยครั้งที่สุดและยังไม่ครบจำนวนรอบ (ไม่ซ้ำกับคนปัจจุบัน ถ้ามีตัวเลือกอื่น)
 // ทุกคนเป็นครบแล้วคืน null (= จบเกม)
 function pickNextSoloClueGiver(room: RoomType): string | null {
-  const candidateIds = Array.from(room.users.keys()).filter((userId) => !room.state.soloClueGiversDone.includes(userId));
+  const requiredCount = getSoloLapCount(room.users.size);
+  const getCount = (userId: string) => room.state.soloClueGiverCounts[userId] ?? 0;
+  const unfinishedIds = Array.from(room.users.keys()).filter((userId) => getCount(userId) < requiredCount);
+  const fewestCount = Math.min(...unfinishedIds.map(getCount));
+  const candidateIds = unfinishedIds.filter((userId) => getCount(userId) === fewestCount);
   const candidatesWithoutCurrent = candidateIds.filter((userId) => userId !== room.state.clueGiver);
   const finalCandidates = candidatesWithoutCurrent.length > 0 ? candidatesWithoutCurrent : candidateIds;
   if (finalCandidates.length === 0) return null;
@@ -464,12 +469,10 @@ function scheduleSoloScoring(roomId: string, room: RoomType) {
       guesses: guessesSnapshot,
       scoresBeforeRound: currentRoom.state.soloScores,
       playerIds: Array.from(currentRoom.users.keys()),
-      clueGiverIdsDoneBeforeRound: currentRoom.state.soloClueGiversDone,
+      clueGiverCountsBeforeRound: currentRoom.state.soloClueGiverCounts,
     });
     currentRoom.state.soloScores = result.scoresAfterRound;
-    if (!currentRoom.state.soloClueGiversDone.includes(clueGiverId)) {
-      currentRoom.state.soloClueGiversDone.push(clueGiverId);
-    }
+    currentRoom.state.soloClueGiverCounts[clueGiverId] = (currentRoom.state.soloClueGiverCounts[clueGiverId] ?? 0) + 1;
     currentRoom.state.soloWinnerIds = result.winnerIds;
 
     // ถ้า host เริ่มรอบใหม่ไปแล้วระหว่างรอ ยังบวกคะแนนให้ แต่ไม่แสดงสรุปผลทับรอบใหม่
@@ -588,7 +591,7 @@ io.on("connection", (socket) => {
           soloGuesses: {},
           soloLockedUserIds: [],
           soloScores: {},
-          soloClueGiversDone: [],
+          soloClueGiverCounts: {},
           soloRoundResult: null,
           soloWinnerIds: null,
         },
@@ -1118,7 +1121,7 @@ io.on("connection", (socket) => {
     if (room.state.mode === 'solo') {
       if (room.users.size < MIN_SOLO_PLAYERS) return rejectUnauthorized(socket, 'startNewGame');
       room.state.soloScores = {};
-      room.state.soloClueGiversDone = [];
+      room.state.soloClueGiverCounts = {};
       room.state.soloWinnerIds = null;
       room.state.clueGiverTurnCount = {};
       room.state.clueGiver = null;
