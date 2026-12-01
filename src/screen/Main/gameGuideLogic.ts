@@ -1,5 +1,6 @@
 import type { GameState } from "./GameContent";
 import { TEAM_LABEL, isTeamKey } from "./teamStyles";
+import { MIN_SOLO_PLAYERS } from "@/server/game/gameMode";
 
 // ปุ่ม/ช่องที่ระบบไฮไลต์ให้ผู้เล่นรู้ว่าต้องกดอะไรต่อ (มีได้ทีละอย่าง)
 export type GuideTarget =
@@ -8,6 +9,7 @@ export type GuideTarget =
   | "peekTarget"
   | "submitClue"
   | "leftRightGuess"
+  | "lockGuess"
   | "startTurn"
   | "nextRound";
 
@@ -55,8 +57,87 @@ const getClueGiverStep = (gameState: GameState, hasPeekedTarget: boolean): ClueG
   return "submitClue";
 };
 
+// โหมด solo: ทุกคนแข่งกันเอง ไม่มีทีม / ไม่มีแทงซ้าย-ขวา แต่มีล็อกคำตอบ
+const getSoloGameGuide = (gameState: GameState, { myUserId, isHost, hasPeekedTarget }: GameGuideContext): GameGuide => {
+  const message = (text: string, target: GuideTarget | null = null, hint?: string): GameGuide => ({
+    kind: "message",
+    message: text,
+    hint,
+    target,
+  });
+
+  if (gameState.soloWinnerIds) {
+    return isHost
+      ? message("เกมจบแล้ว กด \"เริ่มเกมใหม่\" เพื่อเล่นอีกตา", "nextRound")
+      : message("เกมจบแล้ว รอ host เริ่มเกมใหม่");
+  }
+
+  if (!gameState.isSoloGameStarted) {
+    if (gameState.users.length < MIN_SOLO_PLAYERS) {
+      return message(`ต้องมีผู้เล่นอย่างน้อย ${MIN_SOLO_PLAYERS} คนถึงเริ่มเกมได้ (ตอนนี้ ${gameState.users.length} คน) ชวนเพื่อนเข้าห้อง`);
+    }
+    return isHost
+      ? message("ทุกคนพร้อมแล้วกด \"เริ่มเกม\" ระบบจะสุ่มคนให้คำใบ้คนแรกให้", "startTurn")
+      : message("รอ host เริ่มเกม");
+  }
+
+  if (gameState.isRoundLocked) {
+    const isScoring = !gameState.soloRoundResult && !!gameState.clueGiver && gameState.isTargetSet;
+    if (isScoring) return message("กำลังเปิดคะแนน...");
+    return isHost
+      ? message("จบรอบแล้ว กด \"เริ่มรอบถัดไป\" เพื่อเล่นต่อ", "nextRound")
+      : message("จบรอบแล้ว รอ host เริ่มรอบถัดไป");
+  }
+
+  const hostHint = isHost ? "เมื่อทุกคนล็อกคำตอบแล้ว host หรือคนให้คำใบ้กด \"เปิดคะแนนให้ทุกคน\"" : undefined;
+
+  if (gameState.clueGiver === myUserId) {
+    const currentStep = getClueGiverStep(gameState, hasPeekedTarget);
+    const stepInfo = CLUE_GIVER_STEPS.find((item) => item.step === currentStep);
+    return {
+      kind: "clueGiverSteps",
+      currentStep,
+      message: stepInfo
+        ? stepInfo.instruction
+        : "ส่งคำใบ้แล้ว รอทุกคนวางเข็มและล็อกคำตอบ (เปลี่ยนคำใบ้ได้) แล้วกด \"เปิดคะแนนให้ทุกคน\"",
+      target: currentStep,
+    };
+  }
+
+  const clueGiverUser = gameState.users.find((user) => user.userId === gameState.clueGiver);
+  if (!clueGiverUser) {
+    return isHost
+      ? message("ยังไม่มีคนให้คำใบ้ เลือกได้จากรายชื่อผู้เล่น")
+      : message("รอ host เลือกคนให้คำใบ้");
+  }
+
+  if (gameState.clueGiverSkipRequested) {
+    return isHost
+      ? message(`${clueGiverUser.name} ขอข้าม เลือกคนให้คำใบ้คนใหม่จากรายชื่อผู้เล่น`)
+      : message(`${clueGiverUser.name} ขอข้าม รอ host เลือกคนให้คำใบ้คนใหม่`);
+  }
+
+  if (!gameState.clue) {
+    return message(`รอคำใบ้จาก ${clueGiverUser.name}`);
+  }
+
+  if (gameState.soloLockedUserIds.includes(myUserId)) {
+    return message("ล็อกคำตอบแล้ว รอคนอื่น (กด \"แก้เข็ม\" ถ้าอยากเปลี่ยนใจ)", null, hostHint);
+  }
+  const hasPlacedNeedle = gameState.soloDialRotations[myUserId] !== undefined;
+  return message(
+    hasPlacedNeedle
+      ? "พอใจกับตำแหน่งเข็มแล้วกด \"ล็อกคำตอบ\" (คนอื่นไม่เห็นเข็มของคุณจนกว่าจะเปิดคะแนน)"
+      : "วางเข็มของคุณให้ตรงกับคำใบ้ (ลากบนหน้าปัด หรือกดปุ่ม + - ) คนอื่นไม่เห็นเข็มของคุณ",
+    hasPlacedNeedle ? "lockGuess" : null,
+    hostHint
+  );
+};
+
 // บอกผู้เล่นว่าตอนนี้ต้องทำอะไร / รออะไร ตามสถานะของรอบ
 export const getGameGuide = (gameState: GameState, { myUserId, isHost, hasPeekedTarget }: GameGuideContext): GameGuide => {
+  if (gameState.mode === "solo") return getSoloGameGuide(gameState, { myUserId, isHost, hasPeekedTarget });
+
   const message = (text: string, target: GuideTarget | null = null, hint?: string): GameGuide => ({
     kind: "message",
     message: text,

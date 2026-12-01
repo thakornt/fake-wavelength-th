@@ -19,6 +19,10 @@ const COLORS = {
   screenInner: "#5b3d2f",
   screenTick: "#ae9c88",
   needle: "#ff5b3a",
+  // ขอบเข้มรอบเข็มผู้เล่น (โหมด solo) ให้เห็นชัดบนทุกสีของโซนคะแนน
+  needleOutline: "#2e1f18",
+  needleLabelText: "#2b1d16",
+  soloHub: "#e3e3e3",
 };
 
 // โซนคะแนนใช้ตารางเดียวกับ server ที่คิดคะแนน (ตำแหน่งที่วาดจะตรงกับคะแนนที่ได้จริงเสมอ)
@@ -83,8 +87,21 @@ export type DialPointerPosition = {
   y: number;
 };
 
+// เข็ม 1 อัน: โหมดทีมมีอันเดียว (สีส้มแดง) / โหมด solo มีหนึ่งอันต่อคนทาย สีประจำตัว + ตัวอักษรชื่อที่ปลายเข็ม
+export type DialNeedle = {
+  id: string;
+  angle: number;
+  // ไม่ส่ง = เข็มโหมดทีมแบบเดิม
+  color?: string;
+  // อักษรแรกของชื่อ แสดงที่ปลายเข็ม (ไม่พึ่งสีอย่างเดียว เผื่อตาบอดสี)
+  label?: string;
+  // ยังไม่ได้วางเข็ม (แสดงจางที่ตำแหน่งกลางให้รู้ว่าต้องวาง)
+  isPlaced?: boolean;
+  isMine?: boolean;
+};
+
 type WheelSvgProps = {
-  dialRotation: number;
+  needles: DialNeedle[];
   markerRotation: number | null;
   screenOpen: boolean;
   showScoreZones: boolean;
@@ -98,8 +115,64 @@ type WheelSvgProps = {
   onDialPointer?: (position: DialPointerPosition | null) => void;
 };
 
+const LABEL_BASE_RADIUS = 90;
+const LABEL_RADIUS_STEPS = 3;
+const LABEL_RADIUS_GAP = 9;
+const LABEL_BUBBLE_RADIUS = 4.8;
+
+type DialNeedleShapeProps = {
+  needle: DialNeedle;
+  labelRadius: number;
+  transition: string | undefined;
+};
+
+const DialNeedleShape = ({ needle, labelRadius, transition }: DialNeedleShapeProps) => {
+  const color = needle.color ?? COLORS.needle;
+  const hasLabel = !!needle.label;
+  const labelCenterY = CENTER_Y - labelRadius;
+
+  return (
+    <g
+      className="wheel-needle-in"
+      style={{ ...rotateAroundCenter(needle.angle, transition), opacity: needle.isPlaced === false ? 0.45 : 1 }}
+    >
+      {hasLabel && (
+        <line x1={CENTER_X} y1={CENTER_Y} x2={CENTER_X} y2={CENTER_Y - RADIUS} stroke={COLORS.needleOutline} strokeWidth={2.4} strokeLinecap="round" />
+      )}
+      <line
+        x1={CENTER_X}
+        y1={CENTER_Y}
+        x2={CENTER_X}
+        y2={CENTER_Y - RADIUS}
+        stroke={color}
+        strokeWidth={hasLabel ? 1.2 : 0.8}
+        strokeLinecap={hasLabel ? "round" : undefined}
+      />
+      {!hasLabel && <circle cx={CENTER_X} cy={CENTER_Y} r={3.6} fill={color} />}
+      {hasLabel && (
+        // ตัวอักษรหมุนกลับให้ตั้งตรงเสมอ แม้เข็มจะเอียง
+        <g transform={`rotate(${-needle.angle} ${CENTER_X} ${labelCenterY})`}>
+          <circle cx={CENTER_X} cy={labelCenterY} r={LABEL_BUBBLE_RADIUS} fill={color} stroke={COLORS.needleOutline} strokeWidth={0.9} />
+          <text
+            x={CENTER_X}
+            y={labelCenterY}
+            fill={COLORS.needleLabelText}
+            fontSize={5.6}
+            fontWeight={700}
+            fontFamily="Arial, Helvetica, sans-serif"
+            textAnchor="middle"
+            dominantBaseline="central"
+          >
+            {needle.label}
+          </text>
+        </g>
+      )}
+    </g>
+  );
+};
+
 const WheelSvg = ({
-  dialRotation,
+  needles,
   markerRotation,
   screenOpen,
   showScoreZones,
@@ -147,10 +220,12 @@ const WheelSvg = ({
   const dialTransition = isDraggingDial ? undefined : `transform 300ms ${TAILWIND_DEFAULT_EASING}`;
 
   // ---------- Highlight zone under needle after reveal ----------
-  const zoneIndexUnderNeedle =
+  // (โหมด solo: ไฮไลต์ทุกโซนที่มีเข็มของใครสักคนตกอยู่)
+  const hitZoneIndexes = new Set<number>(
     screenOpen && showScoreZones && markerRotation !== null
-      ? findZoneIndexUnderNeedle(dialRotation, markerRotation)
-      : -1;
+      ? needles.map((needle) => findZoneIndexUnderNeedle(needle.angle, markerRotation))
+      : []
+  );
 
   // ---------- Drag to rotate dial ----------
   const canDragDial = !!onDialDrag;
@@ -242,7 +317,7 @@ const WheelSvg = ({
             return (
               <g
                 key={zone.fromDeg}
-                className={zoneIndex === zoneIndexUnderNeedle ? "wheel-zone-hit" : undefined}
+                className={hitZoneIndexes.has(zoneIndex) ? "wheel-zone-hit" : undefined}
                 style={{ animationDelay: `${SCREEN_REVEAL_DURATION_MS}ms` }}
               >
                 <path d={wedgePath(zone.fromDeg, zone.toDeg, MARKER_RADIUS)} fill={ZONE_COLOR_BY_SCORE[zone.score]} />
@@ -293,18 +368,19 @@ const WheelSvg = ({
         })}
       </g>
 
-      {/* Wheel Dial: เข็มที่ทีมหมุนเพื่อเดา */}
-      <g style={rotateAroundCenter(dialRotation, dialTransition)}>
-        <line
-          x1={CENTER_X}
-          y1={CENTER_Y}
-          x2={CENTER_X}
-          y2={CENTER_Y - RADIUS}
-          stroke={COLORS.needle}
-          strokeWidth={0.8}
+      {/* Wheel Dial: เข็มที่ผู้เล่นหมุนเพื่อเดา (โหมด solo วาดเข็มของตัวเองไว้บนสุด) */}
+      {needles.map((needle, needleIndex) => (
+        <DialNeedleShape
+          key={needle.id}
+          needle={needle}
+          // ป้ายชื่อของเข็มที่อยู่ใกล้กันจะได้ไม่ซ้อนกัน: สลับระยะห่างจากจุดหมุน
+          labelRadius={LABEL_BASE_RADIUS - (needleIndex % LABEL_RADIUS_STEPS) * LABEL_RADIUS_GAP}
+          transition={dialTransition}
         />
-        <circle cx={CENTER_X} cy={CENTER_Y} r={3.6} fill={COLORS.needle} />
-      </g>
+      ))}
+      {needles.some((needle) => needle.label) && (
+        <circle cx={CENTER_X} cy={CENTER_Y} r={3.6} fill={COLORS.soloHub} stroke={COLORS.needleOutline} strokeWidth={0.9} />
+      )}
 
       {/* Wheel Frame: กรอบสีน้ำตาลรอบครึ่งวงกลม */}
       <path d={FRAME_PATH} fill={COLORS.frame} />

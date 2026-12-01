@@ -10,6 +10,7 @@ import { useUserProfile } from "@/hooks/useUserProfile";
 import { useSocketConnected } from "@/hooks/useSocketConnected";
 import FullScreenLoading from "@/component/FullScreenLoading";
 import type { RoomSummary } from "@/server/game/roomCode";
+import type { GameMode } from "@/server/game/gameMode";
 import LobbyHeader from "./LobbyHeader";
 import CreateRoomSection from "./CreateRoomSection";
 import JoinRoomSection from "./JoinRoomSection";
@@ -145,17 +146,17 @@ export default function Lobby() {
 		return false
 	}
 
-	const createRoom = () => {
+	const createRoom = (mode: GameMode) => {
 		if (!validatePlayerName()) return
-		runWhenConnected(sendCreateRoom)
+		runWhenConnected(() => sendCreateRoom(mode))
 	};
 
-	const sendCreateRoom = () => {
+	const sendCreateRoom = (mode: GameMode) => {
 		if (!socketRef.current) return
 
 		setIsLoading(true)
 		// ไม่ต้องส่งชื่อห้อง: server สุ่มรหัสห้องที่ไม่ซ้ำให้
-		socketRef.current.timeout(SOCKET_RESPONSE_TIMEOUT_MS).emit("createRoom", { name: profile.userName, playerSecret: profile.playerSecret }, (timeoutError: Error | null, response: CreateRoomResponse) => {
+		socketRef.current.timeout(SOCKET_RESPONSE_TIMEOUT_MS).emit("createRoom", { name: profile.userName, playerSecret: profile.playerSecret, mode }, (timeoutError: Error | null, response: CreateRoomResponse) => {
 			if (timeoutError) {
 				showServerTimeoutError()
 				return

@@ -8,6 +8,7 @@ import InputText from "@/component/InputText";
 import { GameState } from "../GameContent";
 import { TEAM_TEXT_CLASS, isTeamKey } from "../teamStyles";
 import type { GuideTarget } from "../gameGuideLogic";
+import { getPlayerColorHex } from "../playerColors";
 
 type ClueSectionProps = {
   gameState: GameState;
@@ -59,7 +60,10 @@ const ClueSection = ({ gameState, isClueGiver, guideTarget }: ClueSectionProps) 
             <p className="text-sm text-muted">
               คนให้คำใบ้:{" "}
               {clueGiverUser ? (
-                <span className={clsx("font-semibold", isTeamKey(clueGiverTeam) ? TEAM_TEXT_CLASS[clueGiverTeam] : "text-lightBrown")}>
+                <span
+                  className={clsx("font-semibold", gameState.mode !== "solo" && (isTeamKey(clueGiverTeam) ? TEAM_TEXT_CLASS[clueGiverTeam] : "text-lightBrown"))}
+                  style={gameState.mode === "solo" ? { color: getPlayerColorHex(clueGiverUser.colorIndex) } : undefined}
+                >
                   {clueGiverUser.name}
                 </span>
               ) : (

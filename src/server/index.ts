@@ -7,6 +7,16 @@ import { calculateRoundResult, getOpposingTeam, LeftRightGuess, RoundResult } fr
 import { generateUniqueRoomCode, RoomSummary } from './game/roomCode';
 import { pickFairRandomClueGiver } from './game/clueGiver';
 import { derivePlayerId, isValidPlayerSecret } from './game/playerIdentity';
+import { DEFAULT_GAME_MODE, GameMode, isGameMode, MAX_SOLO_PLAYERS, MIN_SOLO_PLAYERS, getSoloLapCount } from './game/gameMode';
+import { pickFreeColorIndex } from './game/playerColors';
+import {
+  calculateSoloRoundResult,
+  findSoloWinnerIds,
+  SoloGuess,
+  SoloRoundResult,
+  SoloScores,
+  SoloClueGiverCounts,
+} from './game/soloScoring';
 import {
   appendChatMessage,
   ChatMessage,
@@ -14,6 +24,8 @@ import {
   createSystemMessage,
   createClueMessage,
   formatRoundResultMessage,
+  formatSoloRoundResultMessage,
+  formatSoloWinnersMessage,
   formatWinnerMessage,
   isChatRateLimited,
   normalizeChatText,
@@ -44,8 +56,12 @@ app.get("/", (req, res) => {
 type TeamKey = "teamA" | "teamB"
 type ScoreType = Record<TeamKey, number>
 
+type RoomUser = { name: string; userId: string; team?: string; colorIndex?: number };
+
 type GameState = {
   roomId: string;
+  // โหมดห้อง (เลือกตอนสร้างห้อง): team = แข่งเป็นทีม / solo = ทุกคนแข่งกันเอง
+  mode: GameMode;
   clueGiver: string | null;
   turn: TeamKey | null;
   clue: string;
@@ -56,7 +72,7 @@ type GameState = {
   guessPosition: number | null;
   teamA: string[];
   teamB: string[];
-  users: { userId: string; name: string, team?: string }[];
+  users: RoomUser[];
   hostId: string;
   dialRotation: number;
   screenOpen: boolean;
@@ -80,15 +96,30 @@ type GameState = {
   lastClueGiverByTeam: Record<TeamKey, string | null>;
   // คนให้คำใบ้ "ยกมือขอข้าม" รอ host เลือกคนใหม่
   clueGiverSkipRequested: boolean;
+  // ---------- โหมด solo (ดูกฎใน game/soloScoring.ts) ----------
+  // host กดเริ่มเกมแล้วหรือยัง
+  isSoloGameStarted: boolean;
+  // ตำแหน่งเข็มของแต่ละคนทาย (userId -> องศา) เก็บเฉพาะที่ server: ส่งให้ client เฉพาะส่วนที่ควรเห็น (ดู buildClientGameState)
+  soloGuesses: Record<string, number>;
+  // คนที่กด "ล็อกคำตอบ" แล้ว (บอกแค่ว่าใครล็อก ไม่บอกตำแหน่ง)
+  soloLockedUserIds: string[];
+  soloScores: SoloScores;
+  // จำนวนครั้งที่แต่ละคนได้เป็นคนให้คำใบ้ในเกมนี้ (ทุกคนครบจำนวนรอบ = จบเกม)
+  soloClueGiverCounts: SoloClueGiverCounts;
+  soloRoundResult: SoloRoundResult | null;
+  // null = ยังไม่จบเกม (เสมอ = หลายคน)
+  soloWinnerIds: string[] | null;
 };
 
-// state ที่ส่งไป client: ไม่มีรายการคำทั้งหมด และ markerRotation อาจเป็น null (ซ่อนจากคนที่ยังไม่ควรเห็น)
-type ClientGameState = Omit<GameState, 'allPairWords' | 'markerRotation'> & {
+// state ที่ส่งไป client: ไม่มีรายการคำทั้งหมด, markerRotation อาจเป็น null (ซ่อนจากคนที่ยังไม่ควรเห็น)
+// และเข็มของผู้เล่น solo (soloDialRotations) มีเฉพาะส่วนที่คนนั้นควรเห็น
+type ClientGameState = Omit<GameState, 'allPairWords' | 'markerRotation' | 'soloGuesses'> & {
   markerRotation: number | null;
+  soloDialRotations: Record<string, number>;
 };
 
 type RoomType = {
-  users: Map<string, { name: string; userId: string; team?: string }>;
+  users: Map<string, RoomUser>;
   state: GameState;
   hostId: string
   // แชทแยกจาก state (ไม่ส่งไปพร้อม gameStateUpdate ทุกครั้ง ส่งเฉพาะข้อความใหม่)
@@ -105,7 +136,7 @@ const roomTimeouts: Record<string, NodeJS.Timeout> = {};
 function getRoomSummaries(): RoomSummary[] {
   return Object.entries(rooms)
     .filter(([, room]) => room.users.size > 0)
-    .map(([roomId, room]) => ({ roomId, playerCount: room.users.size }));
+    .map(([roomId, room]) => ({ roomId, playerCount: room.users.size, mode: room.state.mode }));
 }
 
 // แจ้งทุกคน (รวมคนที่อยู่หน้า lobby) เมื่อมีห้องเกิด/หาย หรือจำนวนผู้เล่นในห้องเปลี่ยน
@@ -139,29 +170,40 @@ function cancelRoomDeletion(roomId: string) {
   }
 }
 
-function updateRoomState(roomId: string, room: RoomType) {
+// state ที่ส่งให้ผู้เล่นคนหนึ่ง: ตำแหน่งเป้า (markerRotation) ส่งให้เฉพาะคนให้คำใบ้ หรือทุกคนเมื่อเปิดคะแนนแล้ว
+// เข็มโหมด solo: ก่อนเปิดหน้าปัดเห็นเฉพาะเข็มของตัวเอง เปิดแล้วเห็นของทุกคน (กันลอกกัน)
+// ถ้าส่งให้ทุกคนแล้วแค่ซ่อนใน UI ผู้เล่นจะเปิด DevTools ดูคำตอบได้
+function buildClientGameState(room: RoomType, viewerUserId: string | undefined): ClientGameState {
   // allPairWords ใช้แค่ฝั่ง server (สุ่มคำ) ไม่ต้องส่งไป client ทุกครั้ง เพื่อลดขนาด payload
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { allPairWords, ...stateForClient } = room.state;
-  const gameStateWithUsers: ClientGameState = {
+  const { allPairWords, soloGuesses, ...stateForClient } = room.state;
+
+  const canSeeMarker = room.state.screenOpen || viewerUserId === room.state.clueGiver;
+  const canSeeAllNeedles = room.state.isRoundLocked;
+  const soloDialRotations: Record<string, number> = {};
+  for (const [guesserId, rotation] of Object.entries(soloGuesses)) {
+    if (!room.users.has(guesserId)) continue;
+    if (canSeeAllNeedles || guesserId === viewerUserId) soloDialRotations[guesserId] = rotation;
+  }
+
+  return {
     ...stateForClient,
     hostId: room.hostId,
     users: Array.from(room.users.values()),
+    markerRotation: canSeeMarker ? room.state.markerRotation : null,
+    soloDialRotations,
   };
+}
+
+function updateRoomState(roomId: string, room: RoomType) {
   console.log('server emit game state to client ')
 
-  // ส่งแยกทีละคน: ตำแหน่งเป้า (markerRotation) ส่งให้เฉพาะคนให้คำใบ้ หรือทุกคนเมื่อเปิดคะแนนแล้ว
-  // ถ้าส่งให้ทุกคนแล้วแค่ซ่อนใน UI ผู้เล่นจะเปิด DevTools ดูคำตอบได้
+  // ส่งแยกทีละคน (ข้อมูลที่เห็นได้ไม่เท่ากัน)
   const socketIdsInRoom = io.sockets.adapter.rooms.get(roomId) ?? new Set<string>();
   for (const socketId of socketIdsInRoom) {
     const roomSocket = io.sockets.sockets.get(socketId);
     if (!roomSocket) continue;
-
-    const canSeeMarker = room.state.screenOpen || roomSocket.userId === room.state.clueGiver;
-    roomSocket.emit("gameStateUpdate", {
-      ...gameStateWithUsers,
-      markerRotation: canSeeMarker ? room.state.markerRotation : null,
-    });
+    roomSocket.emit("gameStateUpdate", buildClientGameState(room, roomSocket.userId));
   }
 }
 
@@ -272,6 +314,15 @@ function canRotateDial(socket: Socket, room: RoomType) {
   return room.users.get(socket.userId!)?.team === guessingTeam;
 }
 
+// โหมด solo: ทุกคนที่ไม่ใช่คนให้คำใบ้หมุนเข็มของตัวเองได้ (ต้องเริ่มเกมแล้วและมีคนให้คำใบ้)
+function canMoveSoloNeedle(socket: Socket, room: RoomType) {
+  if (!isRoomMember(socket, room)) return false;
+  if (room.state.mode !== 'solo' || !room.state.isSoloGameStarted) return false;
+
+  const clueGiverId = room.state.clueGiver;
+  return !!clueGiverId && socket.userId !== clueGiverId;
+}
+
 function rejectUnauthorized(socket: Socket, eventName: string) {
   console.log(`⛔ ${socket.userId ?? 'unknown user'} tried "${eventName}" without permission`);
   // แจ้งคนกดว่าไม่สำเร็จ (เดิมเงียบ ผู้เล่นไม่รู้ว่ากดแล้วทำไมไม่มีอะไรเกิดขึ้น)
@@ -305,6 +356,30 @@ function changeClueGiverDuringRound(room: RoomType, userId: string | null) {
     room.state.leftRightGuess = null;
     room.state.clue = '';
   }
+
+  // solo: เข็มที่วางไว้เป็นของโจทย์เดิม (และคนใหม่เคยเป็นคนทาย) ล้างให้ทุกคนวางใหม่
+  if (room.state.mode === 'solo' && !room.state.isRoundLocked) {
+    clearSoloGuesses(room);
+  }
+}
+
+function clearSoloGuesses(room: RoomType) {
+  room.state.soloGuesses = {};
+  room.state.soloLockedUserIds = [];
+}
+
+// คนให้คำใบ้คนถัดไปของโหมด solo: สุ่มจากคนที่ได้เป็นน้อยครั้งที่สุดและยังไม่ครบจำนวนรอบ (ไม่ซ้ำกับคนปัจจุบัน ถ้ามีตัวเลือกอื่น)
+// ทุกคนเป็นครบแล้วคืน null (= จบเกม)
+function pickNextSoloClueGiver(room: RoomType): string | null {
+  const requiredCount = getSoloLapCount(room.users.size);
+  const getCount = (userId: string) => room.state.soloClueGiverCounts[userId] ?? 0;
+  const unfinishedIds = Array.from(room.users.keys()).filter((userId) => getCount(userId) < requiredCount);
+  const fewestCount = Math.min(...unfinishedIds.map(getCount));
+  const candidateIds = unfinishedIds.filter((userId) => getCount(userId) === fewestCount);
+  const candidatesWithoutCurrent = candidateIds.filter((userId) => userId !== room.state.clueGiver);
+  const finalCandidates = candidatesWithoutCurrent.length > 0 ? candidatesWithoutCurrent : candidateIds;
+  if (finalCandidates.length === 0) return null;
+  return finalCandidates[Math.floor(Math.random() * finalCandidates.length)];
 }
 
 // คนให้คำใบ้คนถัดไปของทีม (วนตามลำดับที่เข้าห้อง) ถ้าทีมไม่มีคนคืนค่า null
@@ -321,6 +396,11 @@ function pickNextClueGiver(room: RoomType, team: TeamKey): string | null {
 function lockRoundAndScheduleScoring(roomId: string, room: RoomType) {
   if (room.state.isRoundLocked) return;
   room.state.isRoundLocked = true;
+
+  if (room.state.mode === 'solo') {
+    scheduleSoloScoring(roomId, room);
+    return;
+  }
 
   const guessingTeam = room.state.turn;
   if (!guessingTeam || !room.state.isTargetSet) {
@@ -364,6 +444,57 @@ function lockRoundAndScheduleScoring(roomId: string, room: RoomType) {
   }, SCREEN_REVEAL_DURATION_MS);
 }
 
+// โหมด solo: ถ่ายตำแหน่งเข็มทุกคนตอนเปิดหน้าปัด แล้วคิดคะแนนหลัง animation เปิดเสร็จ (เหมือนโหมดทีม)
+function scheduleSoloScoring(roomId: string, room: RoomType) {
+  const clueGiverId = room.state.clueGiver;
+  if (!room.state.isSoloGameStarted || !clueGiverId || !room.state.isTargetSet) {
+    console.log(`[Room ${roomId}] Screen opened without clue giver or target. Skip solo scoring.`);
+    return;
+  }
+
+  const roundNumberAtReveal = room.state.roundNumber;
+  const markerRotation = room.state.markerRotation;
+  // เฉพาะคนที่ยังอยู่ในห้องและเคยวางเข็ม (คนที่ไม่ได้วางเข็มไม่ได้คะแนน และไม่ดึงค่าเฉลี่ยของคนให้คำใบ้ลง)
+  const guessesSnapshot: SoloGuess[] = Object.entries(room.state.soloGuesses)
+    .filter(([userId]) => userId !== clueGiverId && room.users.has(userId))
+    .map(([userId, dialRotation]) => ({ userId, dialRotation }));
+
+  setTimeout(() => {
+    const currentRoom = rooms[roomId];
+    if (!currentRoom) return;
+
+    const result = calculateSoloRoundResult({
+      clueGiverId,
+      markerRotation,
+      guesses: guessesSnapshot,
+      scoresBeforeRound: currentRoom.state.soloScores,
+      playerIds: Array.from(currentRoom.users.keys()),
+      clueGiverCountsBeforeRound: currentRoom.state.soloClueGiverCounts,
+    });
+    currentRoom.state.soloScores = result.scoresAfterRound;
+    currentRoom.state.soloClueGiverCounts[clueGiverId] = (currentRoom.state.soloClueGiverCounts[clueGiverId] ?? 0) + 1;
+    currentRoom.state.soloWinnerIds = result.winnerIds;
+
+    // ถ้า host เริ่มรอบใหม่ไปแล้วระหว่างรอ ยังบวกคะแนนให้ แต่ไม่แสดงสรุปผลทับรอบใหม่
+    if (currentRoom.state.roundNumber === roundNumberAtReveal) {
+      currentRoom.state.soloRoundResult = result;
+      const getPlayerName = (userId: string) => currentRoom.users.get(userId)?.name ?? 'ผู้เล่น';
+      postSystemChatMessage(roomId, currentRoom, formatSoloRoundResultMessage(result, getPlayerName));
+      if (result.winnerIds) {
+        postSystemChatMessage(roomId, currentRoom, formatSoloWinnersMessage(result.winnerIds.map(getPlayerName), result.winnerIds.length === currentRoom.users.size));
+      }
+    }
+
+    console.log(`[Room ${roomId}] Solo round ${roundNumberAtReveal} scored:`, JSON.stringify({
+      clueGiverId,
+      clueGiverPoints: result.clueGiverPoints,
+      guesses: result.guesses.map((guess) => ({ userId: guess.userId, points: guess.points })),
+      winnerIds: result.winnerIds,
+    }));
+    updateRoomState(roomId, currentRoom);
+  }, SCREEN_REVEAL_DURATION_MS);
+}
+
 // รีเซ็ตกระดานสำหรับรอบใหม่ (ไม่แตะคะแนน)
 function resetBoardForNewRound(room: RoomType) {
   room.state.roundNumber += 1;
@@ -378,6 +509,8 @@ function resetBoardForNewRound(room: RoomType) {
   room.state.isPairWordPickedThisRound = false;
   room.state.roundResult = null;
   room.state.clueGiverSkipRequested = false;
+  room.state.soloRoundResult = null;
+  clearSoloGuesses(room);
 }
 
 function startRoundForTeam(room: RoomType, team: TeamKey) {
@@ -385,6 +518,13 @@ function startRoundForTeam(room: RoomType, team: TeamKey) {
   room.state.turn = team;
   const nextClueGiver = pickNextClueGiver(room, team);
   setClueGiver(room, nextClueGiver);
+}
+
+// โหมด solo: เริ่มรอบใหม่ด้วยคนให้คำใบ้ที่เลือกแล้ว
+function startSoloRound(room: RoomType, clueGiverId: string) {
+  resetBoardForNewRound(room);
+  room.state.isSoloGameStarted = true;
+  setClueGiver(room, clueGiverId);
 }
 
 io.on("connection", (socket) => {
@@ -395,13 +535,15 @@ io.on("connection", (socket) => {
   });
 
   socket.on("createRoom", (payload, callback) => {
-    const { name, playerSecret } = payload ?? {};
+    const { name, playerSecret, mode: requestedMode } = payload ?? {};
     if (!isValidPlayerSecret(playerSecret)) {
       if (typeof callback === 'function') callback({ success: false, message: "ข้อมูลผู้เล่นไม่ถูกต้อง กรุณารีเฟรชหน้าแล้วลองใหม่" });
       return;
     }
     // userId มาจาก secret ที่ server เท่านั้น ไม่เชื่อ id ที่ client ส่งมาเอง
     const userId = derivePlayerId(playerSecret);
+    // ไม่ส่งโหมดมา (client เก่า) = โหมดทีมเหมือนเดิม
+    const mode: GameMode = isGameMode(requestedMode) ? requestedMode : DEFAULT_GAME_MODE;
 
     // server เป็นคนสุ่มรหัสห้อง จะได้รับประกันว่าไม่ซ้ำกับห้องที่มีอยู่
     const room = generateUniqueRoomCode((code) => !!rooms[code]);
@@ -409,10 +551,12 @@ io.on("connection", (socket) => {
       if (callback) callback({ success: false, message: "สร้างห้องไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
     } else {
 
-      const user = { name, userId };
+      // โหมด solo แจกสีประจำตัวตั้งแต่เข้าห้อง (คนแรกได้สีแรก)
+      const user: RoomUser = { name, userId, ...(mode === 'solo' && { colorIndex: pickFreeColorIndex([]) ?? undefined }) };
       rooms[room] = {
         users: new Map([[userId, user]]),
         state: {
+          mode,
           clueGiver: null,
           scores: {
             teamA: 0,
@@ -443,6 +587,13 @@ io.on("connection", (socket) => {
           clueGiverTurnCount: {},
           lastClueGiverByTeam: { teamA: null, teamB: null },
           clueGiverSkipRequested: false,
+          isSoloGameStarted: false,
+          soloGuesses: {},
+          soloLockedUserIds: [],
+          soloScores: {},
+          soloClueGiverCounts: {},
+          soloRoundResult: null,
+          soloWinnerIds: null,
         },
         hostId: userId,
         chatMessages: [],
@@ -482,7 +633,17 @@ io.on("connection", (socket) => {
 
     // ถ้ายังอยู่ในห้อง (เช่น reconnect ระหว่าง grace period) ให้เก็บทีมเดิมไว้ ไม่งั้นทีมจะหายทุกครั้งที่ต่อใหม่
     const userAlreadyInRoom = existingRoom.users.get(userId);
-    existingRoom.users.set(userId, { ...userAlreadyInRoom, name, userId });
+
+    // โหมด solo จำกัดจำนวนคนตามจำนวนสีที่แยกกันชัด และแจกสีว่างช่องแรกให้คนที่เพิ่งเข้า (คนเดิมที่ต่อใหม่ได้สีเดิม)
+    let colorIndex = userAlreadyInRoom?.colorIndex;
+    if (existingRoom.state.mode === 'solo' && !userAlreadyInRoom) {
+      if (existingRoom.users.size >= MAX_SOLO_PLAYERS) {
+        if (callback) callback({ success: false, message: `ห้องเต็มแล้ว (โหมดเล่นเดี่ยวรับสูงสุด ${MAX_SOLO_PLAYERS} คน)` });
+        return;
+      }
+      colorIndex = pickFreeColorIndex(Array.from(existingRoom.users.values(), (user) => user.colorIndex)) ?? undefined;
+    }
+    existingRoom.users.set(userId, { ...userAlreadyInRoom, name, userId, colorIndex });
     socket.join(roomId);
     socket.userId = userId;
     // แจ้งในแชทเฉพาะคนที่เพิ่งเข้ามาใหม่ (ไม่ใช่การต่อใหม่ของคนที่อยู่ในห้องอยู่แล้ว)
@@ -570,6 +731,8 @@ io.on("connection", (socket) => {
     const room = rooms[roomId];
     if (!room) return;
     if (!canControlRoom(socket, room, ['host'])) return rejectUnauthorized(socket, 'assignClueGiver');
+    // โหมด solo: เลือกคนให้คำใบ้เองได้หลังเริ่มเกมแล้วเท่านั้น (ก่อนเริ่มให้กด "เริ่มเกม" ระบบสุ่มให้)
+    if (room.state.mode === 'solo' && !room.state.isSoloGameStarted) return rejectUnauthorized(socket, 'assignClueGiver');
 
     // ตรวจสอบว่าผู้เล่นอยู่ในห้อง
     const user = room.users.get(userId);
@@ -632,6 +795,20 @@ io.on("connection", (socket) => {
   socket.on("updateDialRotation", ({ roomId, rotation, userName }) => {
     const room = rooms[roomId];
     if (!room) return;
+
+    // โหมด solo: ทุกคนทายวางเข็ม "ของตัวเอง" (คนอื่นไม่เห็นจนกว่าจะเปิดหน้าปัด)
+    if (room.state.mode === 'solo') {
+      if (!canMoveSoloNeedle(socket, room)) return rejectUnauthorized(socket, 'updateDialRotation');
+      if (room.state.isRoundLocked) return;
+      if (room.state.soloLockedUserIds.includes(socket.userId!)) return;
+      if (typeof rotation !== 'number' || !Number.isFinite(rotation)) return;
+
+      room.state.soloGuesses[socket.userId!] = Math.min(90, Math.max(-90, Math.round(rotation)));
+      // เข็มนี้มีแต่เจ้าของที่เห็น คนอื่นไม่ต้องได้ state ซ้ำทุกครั้งที่ลาก (ประหยัดเมื่อหลายคนลากพร้อมกัน)
+      socket.emit('gameStateUpdate', buildClientGameState(room, socket.userId));
+      return;
+    }
+
     if (!canRotateDial(socket, room)) return rejectUnauthorized(socket, 'updateDialRotation');
     // เปิดหน้าปัดแล้ว ล็อกเข็ม (คะแนนคิดจากตำแหน่งตอนเปิด)
     if (room.state.isRoundLocked) return;
@@ -640,11 +817,32 @@ io.on("connection", (socket) => {
     updateRoomState(roomId, room);
   });
 
+  // โหมด solo: ล็อกคำตอบ (เข็มของตัวเองขยับไม่ได้) / ปลดล็อกเพื่อแก้ ทำได้จนกว่าจะเปิดหน้าปัด
+  socket.on("lockSoloGuess", ({ roomId, locked }) => {
+    const room = rooms[roomId];
+    if (!room) return;
+    if (!canMoveSoloNeedle(socket, room) || typeof locked !== 'boolean') return rejectUnauthorized(socket, 'lockSoloGuess');
+    if (room.state.isRoundLocked) return;
+
+    const userId = socket.userId!;
+    const otherLockedIds = room.state.soloLockedUserIds.filter((lockedId) => lockedId !== userId);
+    if (locked) {
+      // ยังไม่ได้ขยับเข็มเลยแล้วกดล็อก = ล็อกที่ตำแหน่งกลาง (0)
+      if (room.state.soloGuesses[userId] === undefined) room.state.soloGuesses[userId] = 0;
+      room.state.soloLockedUserIds = [...otherLockedIds, userId];
+    } else {
+      room.state.soloLockedUserIds = otherLockedIds;
+    }
+    updateRoomState(roomId, room);
+  });
+
   // ตำแหน่งนิ้ว/cursor ของผู้เล่นที่กำลังแตะ/ลากหน้าปัด: ส่งต่อให้คนอื่นในห้องแสดงเป็นวงกลมสีทีม
   // เป็นสถานะชั่วคราว ไม่เก็บใน state / ไม่ส่งกลับหาคนส่ง (ฝั่งตัวเองวาดเองทันทีอยู่แล้ว)
   socket.on("dialPointer", ({ roomId, x, y }) => {
     const room = rooms[roomId];
     if (!room) return;
+    // โหมด solo ไม่แสดงตำแหน่งนิ้วของคนอื่น (จะรู้ว่าคนอื่นวางเข็มตรงไหนก่อนเปิดหน้าปัด)
+    if (room.state.mode === 'solo') return;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     // แสดงได้เฉพาะคนที่หมุนเข็มได้ และเข็มยังไม่ล็อก (ไม่ต้องแจ้ง actionRejected เพราะเป็นแค่การแสดงผล)
     if (!canRotateDial(socket, room) || room.state.isRoundLocked) return;
@@ -684,6 +882,8 @@ io.on("connection", (socket) => {
 
     // ห้ามสุ่มเป้าใหม่ตอนหน้าปัดเปิดอยู่ ไม่งั้นทุกคนจะเห็นเป้าใหม่ทันที
     if (room.state.screenOpen) return;
+    // โหมด solo: เปิดหน้าปัดแล้วรอบนั้นจบ สุ่มเป้าใหม่ไม่ได้ (เข็มของทุกคนถูกเปิดเผยไปแล้ว)
+    if (room.state.mode === 'solo' && room.state.isRoundLocked) return;
 
     // สุ่มที่ server แทน client เพื่อไม่ให้คนกดสุ่ม (เช่น host) เห็นค่าใน network
     // ไม่ให้เป้าอยู่กึ่งกลางหน้าปัดพอดี (0) เพราะจะตัดสินการแทงครึ่งซ้าย/ขวาไม่ได้
@@ -702,7 +902,7 @@ io.on("connection", (socket) => {
   socket.on('updateTeamScore', ({ roomId, team, score, method }) => {
     const room = rooms[roomId]
     if (!room) return
-    if (!canControlRoom(socket, room, ['host'])) return rejectUnauthorized(socket, 'updateTeamScore');
+    if (!canControlRoom(socket, room, ['host']) || room.state.mode === 'solo') return rejectUnauthorized(socket, 'updateTeamScore');
 
     const teamType = team as TeamKey
     const currentScore = room.state.scores[teamType]
@@ -716,7 +916,7 @@ io.on("connection", (socket) => {
   socket.on('setTurnOfTeam', ({ roomId, team }) => {
     const room = rooms[roomId]
     if (!room) return
-    if (!canControlRoom(socket, room, ['host'])) return rejectUnauthorized(socket, 'setTurnOfTeam');
+    if (!canControlRoom(socket, room, ['host']) || room.state.mode === 'solo') return rejectUnauthorized(socket, 'setTurnOfTeam');
 
     if (team !== 'teamA' && team !== 'teamB') return
 
@@ -754,7 +954,7 @@ io.on("connection", (socket) => {
   socket.on('userUpdateThierTeam', ({ roomId, team }) => {
     const room = rooms[roomId]
     if (!room) return
-    if (!isRoomMember(socket, room)) return rejectUnauthorized(socket, 'userUpdateThierTeam');
+    if (!isRoomMember(socket, room) || room.state.mode === 'solo') return rejectUnauthorized(socket, 'userUpdateThierTeam');
 
     // เปลี่ยนทีมได้เฉพาะของตัวเอง
     const user = room.users.get(socket.userId!)
@@ -771,7 +971,7 @@ io.on("connection", (socket) => {
   socket.on('randomizeTeam', ({ roomId }) => {
     const room = rooms[roomId]
     if (!room) return
-    if (!canControlRoom(socket, room, ['host'])) return rejectUnauthorized(socket, 'randomizeTeam');
+    if (!canControlRoom(socket, room, ['host']) || room.state.mode === 'solo') return rejectUnauthorized(socket, 'randomizeTeam');
 
     const users = Array.from(room.users.values())
     if (users.length === 0) return
@@ -862,7 +1062,7 @@ io.on("connection", (socket) => {
   socket.on('setLeftRightGuess', ({ roomId, guess }) => {
     const room = rooms[roomId]
     if (!room) return
-    if (!isRoomMember(socket, room)) return rejectUnauthorized(socket, 'setLeftRightGuess');
+    if (!isRoomMember(socket, room) || room.state.mode === 'solo') return rejectUnauthorized(socket, 'setLeftRightGuess');
     if (guess !== 'left' && guess !== 'right') return;
 
     // แทงได้เฉพาะทีมตรงข้ามกับทีมที่กำลังเล่น
@@ -887,6 +1087,24 @@ io.on("connection", (socket) => {
     if (!room) return
     if (!canControlRoom(socket, room, ['host'])) return rejectUnauthorized(socket, 'startNextRound');
 
+    if (room.state.mode === 'solo') {
+      // จบเกมแล้วต้องกด "เริ่มเกมใหม่" / คนไม่พอเล่นไม่ได้
+      if (!room.state.isSoloGameStarted || room.state.soloWinnerIds || room.users.size < MIN_SOLO_PLAYERS) {
+        return rejectUnauthorized(socket, 'startNextRound');
+      }
+      const nextClueGiverId = pickNextSoloClueGiver(room);
+      if (!nextClueGiverId) {
+        // ทุกคนได้เป็นคนให้คำใบ้ครบแล้ว = จบเกม
+        room.state.soloWinnerIds = findSoloWinnerIds(Array.from(room.users.keys()), room.state.soloScores);
+        updateRoomState(roomId, room);
+        return;
+      }
+      startSoloRound(room, nextClueGiverId);
+      updateRoomState(roomId, room);
+      console.log(`[Room ${roomId}] Solo round ${room.state.roundNumber}: clue giver ${nextClueGiverId}`);
+      return;
+    }
+
     // ใช้ตาที่ระบบคำนวณ (สลับทีม หรือ catch-up) ถ้าไม่มีผลรอบ ก็สลับทีมปกติ
     const currentTurn = room.state.turn
     const nextTurn = room.state.roundResult?.nextTurn ?? (currentTurn ? getOpposingTeam(currentTurn) : 'teamA')
@@ -899,6 +1117,23 @@ io.on("connection", (socket) => {
     const room = rooms[roomId]
     if (!room) return
     if (!canControlRoom(socket, room, ['host'])) return rejectUnauthorized(socket, 'startNewGame');
+
+    if (room.state.mode === 'solo') {
+      if (room.users.size < MIN_SOLO_PLAYERS) return rejectUnauthorized(socket, 'startNewGame');
+      room.state.soloScores = {};
+      room.state.soloClueGiverCounts = {};
+      room.state.soloWinnerIds = null;
+      room.state.clueGiverTurnCount = {};
+      room.state.clueGiver = null;
+      // startSoloRound จะบวกเลขรอบเป็น 1 ให้เอง
+      room.state.roundNumber = 0;
+      const firstClueGiverId = pickNextSoloClueGiver(room);
+      if (!firstClueGiverId) return;
+      startSoloRound(room, firstClueGiverId);
+      updateRoomState(roomId, room);
+      console.log(`[Room ${roomId}] New solo game started`);
+      return;
+    }
 
     room.state.scores = { teamA: 0, teamB: 0 }
     room.state.winner = null

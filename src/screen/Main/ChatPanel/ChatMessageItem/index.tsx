@@ -8,6 +8,8 @@ type ChatMessageItemProps = {
   isMine: boolean;
   // ข้อมูลล่าสุดของคนส่ง (ทีม / host / คนให้คำใบ้) ถ้ายังอยู่ในห้อง
   senderTeam?: string;
+  // สีประจำตัวของคนส่ง (โหมด solo) ใช้แทนสีทีม
+  senderColorHex?: string;
   isSenderHost: boolean;
   isSenderClueGiver: boolean;
 };
@@ -16,7 +18,7 @@ const formatTime = (sentAt: number) =>
   new Date(sentAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
 
 // ข้อความ 1 รายการ: ข้อความระบบอยู่กลาง ตัวเล็กสีจาง / ข้อความของเราชิดขวา / ของคนอื่นชิดซ้าย
-const ChatMessageItem = ({ message, isMine, senderTeam, isSenderHost, isSenderClueGiver }: ChatMessageItemProps) => {
+const ChatMessageItem = ({ message, isMine, senderTeam, senderColorHex, isSenderHost, isSenderClueGiver }: ChatMessageItemProps) => {
   // คำใบ้ใหม่: การ์ดกลางแชท ตัวใหญ่ ขอบเหลือง ให้เห็นชัดกว่าข้อความระบบอื่น
   if (message.type === "clue") {
     return (
@@ -25,7 +27,10 @@ const ChatMessageItem = ({ message, isMine, senderTeam, isSenderHost, isSenderCl
           <span className="flex items-center gap-1 text-xs text-muted">
             <Lightbulb size={14} aria-hidden="true" className="text-mediumYellow" />
             คำใบ้ใหม่จาก{" "}
-            <span className={clsx("font-semibold", isTeamKey(senderTeam) ? TEAM_TEXT_CLASS[senderTeam] : "text-lightBrown")}>
+            <span
+              className={clsx("font-semibold", !senderColorHex && (isTeamKey(senderTeam) ? TEAM_TEXT_CLASS[senderTeam] : "text-lightBrown"))}
+              style={senderColorHex ? { color: senderColorHex } : undefined}
+            >
               {message.name}
             </span>
           </span>
@@ -49,8 +54,9 @@ const ChatMessageItem = ({ message, isMine, senderTeam, isSenderHost, isSenderCl
         <span
           className={clsx(
             "max-w-[160px] truncate font-display font-medium",
-            isTeamKey(senderTeam) ? TEAM_TEXT_CLASS[senderTeam] : "text-lightBrown"
+            !senderColorHex && (isTeamKey(senderTeam) ? TEAM_TEXT_CLASS[senderTeam] : "text-lightBrown")
           )}
+          style={senderColorHex ? { color: senderColorHex } : undefined}
         >
           {isMine ? "คุณ" : message.name}
         </span>

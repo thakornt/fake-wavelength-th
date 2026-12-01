@@ -12,15 +12,17 @@ import { useUserProfile } from "@/hooks/useUserProfile";
 import Modal from "@/component/Modal";
 import WordCard from "./WordCard";
 // หน้าปัดใช้ SVG แล้ว (เวอร์ชัน PNG เดิมเก็บไว้ที่ ./WheelPng แต่ไม่ได้ import เพื่อไม่ต้องโหลดรูป)
-import WheelSvg, { DialPointerPosition } from "./WheelSvg";
+import WheelSvg, { DialNeedle, DialPointerPosition } from "./WheelSvg";
 import { useDialPointers } from "./useDialPointers";
 import DialPointerLayer, { DialPointerPlayer } from "./DialPointerLayer";
 import { getNameInitial } from "../../nameInitial";
 import { isTeamKey } from "../../teamStyles";
+import { getPlayerColorHex } from "../../playerColors";
 import LeftRightGuess from "./LeftRightGuess";
 import RoundResultPanel from "./RoundResultPanel";
+import SoloRoundResultPanel from "./SoloRoundResultPanel";
 import { TeamKey } from "../TeamManagement";
-import { Eye, EyeClosed, EyeOff, RefreshCw } from "lucide-react";
+import { Eye, EyeClosed, EyeOff, Lock, Pencil, RefreshCw } from "lucide-react";
 import Button from "@/component/Button";
 import IconButton from "@/component/IconButton";
 import type { GuideTarget } from "../../gameGuideLogic";
@@ -46,6 +48,7 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
 
   const isClueGiver = gameState.clueGiver === profile.userId;
   const isHost = gameState.hostId === profile.userId;
+  const isSolo = gameState.mode === "solo";
   // แง้มได้เฉพาะคนให้คำใบ้ และตอนหน้าปัดยังปิดอยู่ (กันค้างตอนเปลี่ยนคนให้คำใบ้ ที่ปุ่มแง้มหายไปแล้วกดปิดไม่ได้)
   const isPeeking = peekScreen && isClueGiver && !gameState.screenOpen;
 
@@ -89,8 +92,16 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
   // (server เช็คซ้ำอีกชั้น ที่นี่แค่ปิดปุ่มไว้ไม่ให้งง)
   const clueGiverTeam = gameState.users.find((user) => user.userId === gameState.clueGiver)?.team;
   const isOnGuessingTeam = !!clueGiverTeam && myTeam === clueGiverTeam;
-  const canRotateDial = isOnGuessingTeam && !isClueGiver;
-  const isDialLocked = gameState.isRoundLocked || !canRotateDial;
+  // โหมด solo: ทุกคนที่ไม่ใช่คนให้คำใบ้วางเข็มของตัวเอง (ต้องเริ่มเกมแล้ว) และล็อกคำตอบแล้วจะขยับไม่ได้
+  const myUserId = profile.userId ?? "";
+  const mySoloServerRotation = isSolo ? gameState.soloDialRotations[myUserId] : undefined;
+  const isSoloGuessLockedByMe = isSolo && gameState.soloLockedUserIds.includes(myUserId);
+  const canRotateDial = isSolo
+    ? gameState.isSoloGameStarted && !!gameState.clueGiver && !isClueGiver
+    : isOnGuessingTeam && !isClueGiver;
+  const isDialLocked = gameState.isRoundLocked || !canRotateDial || isSoloGuessLockedByMe;
+  // ตำแหน่งเข็ม "ของเรา" ที่ server รู้ (โหมดทีมคือเข็มกลางของทีม / โหมด solo คือเข็มของตัวเอง ยังไม่วาง = 0)
+  const serverDialRotation = isSolo ? (mySoloServerRotation ?? 0) : gameState.dialRotation;
 
   // ---------- ลากหมุนเข็ม ----------
   // ระหว่างลาก แสดงค่าในเครื่องตัวเองทันที (ไม่ต้องรอ server) แล้วค่อยส่งค่าไป server เป็นระยะ
@@ -117,14 +128,14 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
   // ปล่อยนิ้วแล้ว: เลิกใช้ค่าในเครื่องเมื่อ server ส่งค่าเดียวกันกลับมา (กันเข็มเด้งกลับไปค่าเก่าชั่วขณะ)
   useEffect(() => {
     if (isDraggingDial || localDialRotation === null) return;
-    if (gameState.dialRotation === localDialRotation) {
+    if (serverDialRotation === localDialRotation) {
       setLocalDialRotation(null);
       return;
     }
     // กันค้าง: ถ้ามีคนอื่นหมุนแทรกจนค่าไม่ตรง ก็กลับไปใช้ค่าจาก server หลังจากนี้
     const fallbackTimer = setTimeout(() => setLocalDialRotation(null), 1000);
     return () => clearTimeout(fallbackTimer);
-  }, [isDraggingDial, localDialRotation, gameState.dialRotation]);
+  }, [isDraggingDial, localDialRotation, serverDialRotation]);
 
   // ---------- วงกลมของผู้เล่นที่กำลังแตะ/ลากหน้าปัด (ตามนิ้ว/cursor) ----------
   const { activeUserIds, samplesRef, moveMyPointer, removeMyPointer } = useDialPointers(
@@ -197,16 +208,41 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
     });
   };
 
-  const displayedDialRotation = localDialRotation ?? gameState.dialRotation;
+  const displayedDialRotation = localDialRotation ?? serverDialRotation;
+
+  // เข็มทั้งหมดที่วาดบนหน้าปัด
+  // โหมดทีม: เข็มเดียว / โหมด solo: เข็มของเรา (จางถ้ายังไม่วาง) + เข็มของคนอื่นที่ server ส่งมา (เห็นหลังเปิดหน้าปัดเท่านั้น)
+  const needles: DialNeedle[] = isSolo
+    ? gameState.users.flatMap((user): DialNeedle[] => {
+        const isMine = user.userId === myUserId;
+        const serverRotation = gameState.soloDialRotations[user.userId];
+        if (isMine) {
+          const shouldShowMyNeedle = canRotateDial || serverRotation !== undefined;
+          if (!shouldShowMyNeedle) return [];
+          return [{
+            id: user.userId,
+            angle: displayedDialRotation,
+            color: getPlayerColorHex(user.colorIndex),
+            label: getNameInitial(user.name),
+            isPlaced: serverRotation !== undefined || localDialRotation !== null,
+            isMine: true,
+          }];
+        }
+        if (serverRotation === undefined) return [];
+        return [{ id: user.userId, angle: serverRotation, color: getPlayerColorHex(user.colorIndex), label: getNameInitial(user.name) }];
+      })
+    : [{ id: "team", angle: displayedDialRotation }];
+  // เข็มของเราวาดไว้บนสุด (หยิบลากได้ง่าย ไม่ถูกเข็มคนอื่นบัง)
+  needles.sort((a, b) => Number(!!a.isMine) - Number(!!b.isMine));
 
 
   const rotateDial = (deg: number) => {
     if (isDialLocked) return;
-    if (deg > 0 && gameState.dialRotation >= 90) return;
-    if (deg < 0 && gameState.dialRotation <= -90) return;
+    if (deg > 0 && serverDialRotation >= 90) return;
+    if (deg < 0 && serverDialRotation <= -90) return;
 
     // clamp ไว้ในช่วง -90 ถึง 90 กันกรณีเช่นอยู่ที่ 85 แล้วกด +10 เป็น 95
-    const newRotation = Math.min(90, Math.max(-90, gameState.dialRotation + deg));
+    const newRotation = Math.min(90, Math.max(-90, serverDialRotation + deg));
 
     emitRoomAction("updateDialRotation", {
       roomId: gameState.roomId,
@@ -253,6 +289,11 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
   };
 
 
+  // โหมด solo: ล็อกคำตอบ (เข็มขยับไม่ได้) / กลับมาแก้เข็มได้จนกว่าจะเปิดหน้าปัด
+  const toggleSoloGuessLock = () => {
+    emitRoomAction("lockSoloGuess", { roomId: gameState.roomId, locked: !isSoloGuessLockedByMe });
+  };
+
   const handlePeekScreen = () => {
     setIsPeekScreen(!isPeeking);
   };
@@ -260,18 +301,24 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
   // ข้อความบอกว่าทำไมหมุนเข็มไม่ได้ (ปุ่มถูกปิดไว้)
   const dialLockedReason = gameState.isRoundLocked
     ? "เปิดหน้าปัดแล้ว เข็มถูกล็อก"
-    : !gameState.clueGiver
-      ? "รอ host เลือกคนให้คำใบ้ก่อน"
-      : !canRotateDial
-        ? "หมุนเข็มได้เฉพาะเพื่อนร่วมทีมของคนให้คำใบ้"
-        : null;
+    : isSolo && !gameState.isSoloGameStarted
+      ? "รอ host เริ่มเกม"
+      : !gameState.clueGiver
+        ? "รอ host เลือกคนให้คำใบ้ก่อน"
+        : isSoloGuessLockedByMe
+          ? "ล็อกคำตอบแล้ว รอคนอื่น (กด \"แก้เข็ม\" ถ้าอยากเปลี่ยน)"
+          : isSolo && isClueGiver
+            ? "คุณเป็นคนให้คำใบ้ คนอื่นกำลังวางเข็มของตัวเอง"
+            : !canRotateDial
+              ? "หมุนเข็มได้เฉพาะเพื่อนร่วมทีมของคนให้คำใบ้"
+              : null;
 
   return (
     <div className="flex w-full flex-col gap-4">
       <div className={clsx("relative mx-auto w-full max-w-[720px]", isClueGiver && "mb-3")}>
         <div id="wheelSvg" ref={wheelRef} className="overflow-hidden">
           <WheelSvg
-            dialRotation={displayedDialRotation}
+            needles={needles}
             markerRotation={gameState.markerRotation}
             screenOpen={gameState.screenOpen}
             showScoreZones={gameState.screenOpen || isClueGiver}
@@ -280,7 +327,8 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
             onDialDragStart={isDialLocked ? undefined : handleDialDragStart}
             onDialDrag={isDialLocked ? undefined : handleDialDrag}
             onDialDragEnd={isDialLocked ? undefined : handleDialDragEnd}
-            onDialPointer={isDialLocked ? undefined : handleDialPointer}
+            // โหมด solo ไม่ส่งตำแหน่งนิ้วให้คนอื่น (จะเห็นว่าคนอื่นวางเข็มตรงไหนก่อนเปิดหน้าปัด)
+            onDialPointer={isDialLocked || isSolo ? undefined : handleDialPointer}
           />
         </div>
 
@@ -330,6 +378,20 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
         )}
       </div>
 
+      {/* โหมด solo: ปุ่มล็อกคำตอบ (คนให้คำใบ้เห็นว่าใครล็อกแล้วที่กระดานคะแนน) */}
+      {isSolo && canRotateDial && !gameState.isRoundLocked && (
+        <div className="flex justify-center">
+          <Button
+            variant={isSoloGuessLockedByMe ? "ghost" : "primary"}
+            onClick={toggleSoloGuessLock}
+            className={clsx(guideTarget === "lockGuess" && "guide-highlight")}
+          >
+            {isSoloGuessLockedByMe ? <Pencil size={18} aria-hidden="true" /> : <Lock size={18} aria-hidden="true" />}
+            {isSoloGuessLockedByMe ? "แก้เข็ม" : "ล็อกคำตอบ"}
+          </Button>
+        </div>
+      )}
+
       {(isHost || isClueGiver) && (
         <div className="flex flex-wrap items-center justify-center gap-3">
           <Button
@@ -362,16 +424,23 @@ const WheelDial = ({ gameState, guideTarget, onPeekTarget }: WheelDialProps) => 
         />
       </section>
 
-      <LeftRightGuess gameState={gameState} myTeam={myTeam} isHighlighted={guideTarget === "leftRightGuess"} />
-
-      <RoundResultPanel gameState={gameState} isHost={isHost} isNextRoundHighlighted={guideTarget === "nextRound"} />
+      {isSolo ? (
+        <SoloRoundResultPanel gameState={gameState} isHost={isHost} isNextRoundHighlighted={guideTarget === "nextRound"} />
+      ) : (
+        <>
+          <LeftRightGuess gameState={gameState} myTeam={myTeam} isHighlighted={guideTarget === "leftRightGuess"} />
+          <RoundResultPanel gameState={gameState} isHost={isHost} isNextRoundHighlighted={guideTarget === "nextRound"} />
+        </>
+      )}
 
       <Modal options={modalOptions}>
         <div>
           <p className="text-center font-display text-xl font-medium">
             ยืนยันเปิดคะแนนหรือไม่
           </p>
-          <p className="mt-1 text-center text-sm text-darkBrown/80">เปิดแล้วจะล็อกเข็มและการแทงซ้าย/ขวาทันที</p>
+          <p className="mt-1 text-center text-sm text-darkBrown/80">
+            {isSolo ? "เปิดแล้วจะล็อกเข็มและเผยเข็มของทุกคนทันที" : "เปิดแล้วจะล็อกเข็มและการแทงซ้าย/ขวาทันที"}
+          </p>
           <div className="mt-5 flex flex-row justify-center gap-3">
             <Button
               variant="secondary"

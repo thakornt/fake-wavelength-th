@@ -1,4 +1,4 @@
-import { ChevronRight, Users } from "lucide-react";
+import { ChevronRight, User, Users } from "lucide-react";
 import Badge from "@/component/Badge";
 import type { RoomSummary } from "@/server/game/roomCode";
 
@@ -31,15 +31,15 @@ const OnlineRoomList = ({ rooms, onJoinRoom }: OnlineRoomListProps) => {
               <button
                 type="button"
                 onClick={() => onJoinRoom(room.roomId)}
-                aria-label={`เข้าห้อง ${room.roomId} มีผู้เล่น ${room.playerCount} คน`}
+                aria-label={`เข้าห้อง ${room.roomId} โหมด${room.mode === "solo" ? "เล่นเดี่ยว" : "ทีม"} มีผู้เล่น ${room.playerCount} คน`}
                 className="group flex min-h-[56px] w-full cursor-pointer items-center gap-3 rounded-2xl border-[3px] border-clayEdge bg-surfaceDeep px-4 py-2 text-left shadow-clay-sm transition-[transform,box-shadow,background-color] duration-150 ease-out hover:bg-[#4a3529] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-mediumYellow/60 active:translate-y-[3px] active:shadow-clay-pressed"
               >
                 <span className="font-display text-xl font-medium tracking-[0.2em] text-mediumYellow">
                   {room.roomId}
                 </span>
                 <Badge className="ml-auto">
-                  <Users size={14} aria-hidden="true" />
-                  {room.playerCount} คน
+                  {room.mode === "solo" ? <User size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
+                  {room.mode === "solo" ? "เล่นเดี่ยว" : "ทีม"} · {room.playerCount} คน
                 </Badge>
                 <ChevronRight
                   size={20}

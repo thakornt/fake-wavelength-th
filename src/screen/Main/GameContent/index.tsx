@@ -6,6 +6,10 @@ import clsx from "clsx";
 import TeamManagement, { TeamKey } from "./TeamManagement";
 import { TEAM_BORDER_CLASS, TEAM_LABEL, TEAM_TEXT_CLASS } from "../teamStyles";
 import type { LeftRightGuess, RoundResult } from "@/server/game/scoring";
+import type { GameMode } from "@/server/game/gameMode";
+import type { SoloRoundResult } from "@/server/game/soloScoring";
+import SoloScoreboard from "./SoloScoreboard";
+import { getPlayerColorHex } from "../playerColors";
 import type { GuideTarget } from "../gameGuideLogic";
 
 export type PairWord = {
@@ -15,8 +19,13 @@ export type PairWord = {
 
 export type ScoreType = { teamA: number, teamB: number };
 
+// ผู้เล่นในห้อง (โหมดทีมมี team / โหมด solo มี colorIndex = สีประจำตัว ดู server/game/playerColors.ts)
+export type GameUser = { userId: string; name: string; team?: string; colorIndex?: number };
+
 export type GameState = {
   roomId: string;
+  // team = แข่งเป็นทีม / solo = ทุกคนแข่งกันเอง (กำหนดตอนสร้างห้อง)
+  mode: GameMode;
   clueGiver: string | null;
   scores: ScoreType;
   turn: TeamKey | null,
@@ -24,7 +33,7 @@ export type GameState = {
   pairWords: PairWord | null;
   teamA: string[];
   teamB: string[];
-  users: { userId: string; name: string, team?: string }[];
+  users: GameUser[];
   hostId: string;
   dialRotation: number;
   screenOpen: boolean;
@@ -42,6 +51,18 @@ export type GameState = {
   winner: TeamKey | null;
   // คนให้คำใบ้ยกมือขอข้าม รอ host เลือกคนใหม่
   clueGiverSkipRequested: boolean;
+  // ---------- โหมด solo (กฎใน src/server/game/soloScoring.ts) ----------
+  isSoloGameStarted: boolean;
+  // เข็มที่เราเห็นได้: ก่อนเปิดหน้าปัดมีแค่ของตัวเอง เปิดแล้วมีของทุกคน (userId -> องศา)
+  soloDialRotations: Record<string, number>;
+  // คนที่ล็อกคำตอบแล้ว
+  soloLockedUserIds: string[];
+  soloScores: Record<string, number>;
+  // จำนวนครั้งที่แต่ละคนได้เป็นคนให้คำใบ้ในเกมนี้ (userId -> ครั้ง)
+  soloClueGiverCounts: Record<string, number>;
+  soloRoundResult: SoloRoundResult | null;
+  // null = ยังไม่จบเกม (เสมอ = ชนะร่วมหลายคน)
+  soloWinnerIds: string[] | null;
 };
 
 type GameContentProps = {
@@ -60,11 +81,17 @@ const GameContent = ({ gameState, guideTarget, onPeekTarget }: GameContentProps)
   if (!gameState) return <p>Loading game...</p>;
 
 
-  const turnTeam = gameState.turn;
+  const isSolo = gameState.mode === "solo";
+  const turnTeam = isSolo ? null : gameState.turn;
+  const soloClueGiver = isSolo ? gameState.users.find((user) => user.userId === gameState.clueGiver) : undefined;
 
   return (
     <div className="flex w-full flex-col gap-5">
-      <TeamManagement gameState={gameState} isHost={isHost} isStartTurnHighlighted={guideTarget === "startTurn"} />
+      {isSolo ? (
+        <SoloScoreboard gameState={gameState} isHost={isHost} isStartHighlighted={guideTarget === "startTurn"} />
+      ) : (
+        <TeamManagement gameState={gameState} isHost={isHost} isStartTurnHighlighted={guideTarget === "startTurn"} />
+      )}
 
       {/* กล่องหน้าปัด: ขอบเป็นสีของทีมที่กำลังเล่น (แทนขอบไล่สีเคลื่อนไหวแบบเดิม) */}
       <section
@@ -75,7 +102,23 @@ const GameContent = ({ gameState, guideTarget, onPeekTarget }: GameContentProps)
         )}
       >
         <p className="mb-3 text-center font-display text-base text-muted">
-          {turnTeam ? (
+          {isSolo ? (
+            gameState.isSoloGameStarted ? (
+              <>
+                รอบที่ <span className="font-sans tabular-nums">{gameState.roundNumber}</span>
+                {soloClueGiver && (
+                  <>
+                    {" "}· คนให้คำใบ้{" "}
+                    <span className="font-semibold" style={{ color: getPlayerColorHex(soloClueGiver.colorIndex) }}>
+                      {soloClueGiver.name}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : (
+              "ยังไม่ได้เริ่มเกม"
+            )
+          ) : turnTeam ? (
             <>
               ตาของ <span className={clsx("font-semibold", TEAM_TEXT_CLASS[turnTeam])}>{TEAM_LABEL[turnTeam]}</span>
             </>
